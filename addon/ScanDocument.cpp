@@ -404,13 +404,20 @@ const ScanDocument::DrawArrays* ScanDocument::BandArrays(int band)
 std::vector<scancore::Feature> ScanDocument::Features() const
 {
     std::vector<scancore::Feature> features = scancore::BoxFeatures(box);
+    const std::vector<scancore::Feature> own = scancore::FrameFeatures(frame, box);
+    features.insert(features.end(), own.begin(), own.end());
     features.insert(features.end(), fitted.begin(), fitted.end());
     return features;
 }
 
+int ScanDocument::FixedFeatureCount()
+{
+    return static_cast<int>(scancore::BoxFeatures(scancore::OrientedBox()).size() + scancore::kFrameFeatureCount);
+}
+
 void ScanDocument::Remember()
 {
-    m_undo.push_back({ mesh, box, fitted, align, picked });
+    m_undo.push_back({ mesh, box, fitted, align, picked, frame });
     if (m_undo.size() > kUndoSteps)
         m_undo.erase(m_undo.begin());
 }
@@ -457,6 +464,7 @@ void ScanDocument::Move(const scancore::Transform& transform, const scancore::Al
         plane.ApplyTransform(transform);
     for (scancore::Point3& p : picked)
         p = transform.Apply(p);
+    frame = frame.Then(transform);
     align = newAlign;
     DrawingChanged(false);
 }
@@ -511,6 +519,7 @@ void ScanDocument::Undo()
     fitted = std::move(last.fitted);
     align = last.align;
     picked = std::move(last.picked);
+    frame = last.frame;
     m_undo.pop_back();
     chosen = -1;
     shownFitted = -1;

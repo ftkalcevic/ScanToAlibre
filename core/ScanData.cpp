@@ -82,6 +82,14 @@ namespace scancore
                 if (version >= 3)
                     Put<uint8_t>(out, f.symmetry ? 1 : 0);
             }
+            if (version >= 4)
+            {
+                for (const auto& row : scan.frame.m)
+                    for (double v : row)
+                        Put<double>(out, v);
+                for (double v : { scan.frame.t.x, scan.frame.t.y, scan.frame.t.z })
+                    Put<double>(out, v);
+            }
             return out;
         }
     }
@@ -99,6 +107,11 @@ namespace scancore
     std::string WriteScanDataVersion2(const ScanData& scan)
     {
         return WriteWithFeatures(scan, 2);
+    }
+
+    std::string WriteScanDataVersion3(const ScanData& scan)
+    {
+        return WriteWithFeatures(scan, 3);
     }
 
     ScanDataStatus ReadScanData(const std::string& bytes, ScanData& scan, std::string& message)
@@ -196,6 +209,17 @@ namespace scancore
                              (f.name.rfind("Symmetry plane", 0) == 0 || f.name.rfind("Mid plane", 0) == 0);
             }
             scan.features.push_back(f);
+        }
+        if (version >= 4)
+        {
+            double v[12];
+            for (double& value : v)
+                if (!Get(bytes, at, value) || !std::isfinite(value))
+                    return Damaged(scan, message, "its frame can't be read.");
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c)
+                    scan.frame.m[r][c] = v[r * 3 + c];
+            scan.frame.t = { v[9], v[10], v[11] };
         }
         if (at != bytes.size())
             return Damaged(scan, message, "it has more after its fitted planes and axes than expected.");

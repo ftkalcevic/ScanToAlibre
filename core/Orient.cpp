@@ -639,6 +639,48 @@ namespace scancore
         return features;
     }
 
+    std::vector<Feature> FrameFeatures(const Transform& frame, const OrientedBox& box)
+    {
+        const Point3 origin = frame.Apply({ 0, 0, 0 });
+        const Point3 axes[3] = { frame.ApplyDirection({ 1, 0, 0 }), frame.ApplyDirection({ 0, 1, 0 }),
+                                 frame.ApplyDirection({ 0, 0, 1 }) };
+        const double largest = std::max({ box.halfSize[0], box.halfSize[1], box.halfSize[2] });
+        const Point3 fromOrigin = box.centre - origin;
+
+        std::vector<Feature> features;
+        // XY's normal is Z, YZ's X, ZX's Y.
+        const char* const planeNames[3] = { "Scan XY plane", "Scan YZ plane", "Scan ZX plane" };
+        const int planeNormals[3] = { 2, 0, 1 };
+        for (int k = 0; k < 3; ++k)
+        {
+            const Point3& n = axes[planeNormals[k]];
+            Feature plane;
+            plane.kind = Feature::Kind::Plane;
+            plane.point = box.centre - n * Dot(fromOrigin, n);
+            plane.direction = n;
+            plane.name = planeNames[k];
+            plane.halfWidth = largest * 1.1;
+            features.push_back(plane);
+        }
+        const char* const axisNames[3] = { "Scan X axis", "Scan Y axis", "Scan Z axis" };
+        for (int k = 0; k < 3; ++k)
+        {
+            Feature axis;
+            axis.kind = Feature::Kind::Axis;
+            axis.point = origin + axes[k] * Dot(fromOrigin, axes[k]);
+            axis.direction = axes[k];
+            axis.name = axisNames[k];
+            axis.halfWidth = largest * 1.3;
+            features.push_back(axis);
+        }
+        Feature centre;
+        centre.kind = Feature::Kind::Point;
+        centre.point = origin;
+        centre.name = "Scan origin";
+        features.push_back(centre);
+        return features;
+    }
+
     std::vector<std::array<int, 3>> TriangleNeighbours(const Mesh& mesh)
     {
         std::vector<std::array<int, 3>> neighbours(mesh.triangles.size(), { -1, -1, -1 });

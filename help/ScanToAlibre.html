@@ -275,8 +275,11 @@ until Alibre closes.</p>
 <h2>Orient</h2>
 <p>Moves, turns and scales the scan, fits planes and axes to it, and lines it up with the part's own planes,
 axes and origin. While Orient is open, the scan's fitted box is drawn: its edges, its three centre planes
-(A along the longest direction in red, then B in green, C in blue), its axes and its centre. Fitted planes
-are orange, the chosen one yellow, and the selected area orange.</p>
+(A along the longest direction in red, then B in green, C in blue), its axes and its centre. The scan's own
+frame, as the scan file came from the scanner, is drawn in purple: Scan XY, YZ and ZX planes, Scan X, Y and
+Z axes and the Scan origin. It follows every Move, Rotate, Scale and Align, so you can line the scanner's
+frame up with the part's, and it's saved with the scan. Fitted planes are orange, the chosen one yellow, and
+the selected area orange.</p>
 <p>Three buttons say what a click on the scan does: <b>Select Area</b> or <b>Select Cylinder</b> (grow a
 selection), <b>Scan</b> (choose a scan plane, axis or point) and <b>To</b> (choose Alibre geometry). They
 stay down until you push them again or push another; with none down, clicks go to Alibre.</p>
@@ -326,9 +329,10 @@ the ways earlier steps left free. A plane goes onto a plane, an axis onto an axi
 a point.</p>
 <dl>
   <dt>Step line</dt><dd>What's still free to move or turn.</dd>
-  <dt>Scan</dt><dd>While down, a click chooses one of the scan's planes, axes or its centre. Click near a
-      plane's outline or cross to reach one behind another; clicking the chosen plane again takes the next
-      one behind.</dd>
+  <dt>Scan</dt><dd>While down, a click chooses one of the scan's planes, axes or points: the fitted box's
+      planes, axes and centre, the scan's own XY, YZ and ZX planes, X, Y and Z axes and origin, or a fitted
+      plane or axis. Click near a plane's outline or cross to reach one behind another; clicking the chosen
+      plane again takes the next one behind.</dd>
   <dt>Scan feature</dt><dd>The chosen plane, axis or point.</dd>
   <dt>Delete</dt><dd>Removes the chosen fitted plane or axis (not the box's own).</dd>
   <dt>Delete All</dt><dd>After asking, removes every fitted plane and axis, symmetry and mid planes too.
@@ -361,8 +365,8 @@ without closing the dialog.</p>
 <dl>
   <dt>Alibre Plane</dt><dd>Push, then click an Alibre design plane or a flat face of the part. The button
       comes up once a plane is chosen.</dd>
-  <dt>Scan Plane</dt><dd>Push, then click one of the scan's box or fitted planes. An Alibre design plane is
-      made for it when the sketch is created.</dd>
+  <dt>Scan Plane</dt><dd>Push, then click one of the scan's planes: the box's, the scan's own XY, YZ or ZX
+      plane, or a fitted one. An Alibre design plane is made for it when the sketch is created.</dd>
   <dt>Plane</dt><dd>The chosen plane.</dd>
   <dt>Offset</dt><dd>Moves the slice along the plane's normal (mm). With an offset, a design plane is made
       there for the sketch. A plane lying on a flat area of the scan slices badly; offset it a little.</dd>
@@ -413,7 +417,8 @@ green, and the guide curves dark green.</p>
 <h3>Plane</h3>
 <dl>
   <dt>Pick Alibre Plane</dt><dd>Push, then click an Alibre design plane or flat face.</dd>
-  <dt>Pick Scan Plane</dt><dd>Push, then click one of the scan's box or fitted planes.</dd>
+  <dt>Pick Scan Plane</dt><dd>Push, then click one of the scan's planes: the box's, the scan's own XY, YZ or
+      ZX plane, or a fitted one.</dd>
   <dt>Plane</dt><dd>The chosen plane. Picking one fills the list again.</dd>
 </dl>
 <h3>Series</h3>

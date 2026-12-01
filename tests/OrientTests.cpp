@@ -303,3 +303,69 @@ TEST_CASE("fitted box of a real scan" * doctest::skip())
                    << "), (" << box.axes[1].x << ", " << box.axes[1].y << ", " << box.axes[1].z << "), ("
                    << box.axes[2].x << ", " << box.axes[2].y << ", " << box.axes[2].z << ")");
 }
+
+TEST_CASE("the scan's frame features follow every move of the scan")
+{
+    const double eps = 1e-9;
+    Mesh mesh = BoxMesh(30, 20, 10, 2);
+    for (Point3& p : mesh.vertices)
+        p = p + Point3{ 100, 0, 0 };            // the scan's box well away from its own origin
+
+    // Moves as Orient makes them, each applied to the mesh and to the frame.
+    const Transform moves[3] = { Transform::Rotation({ 0, 0, 1 }, kPi / 2, { 0, 0, 0 }),
+                                 Transform::Translation({ 5, -7, 11 }),
+                                 Transform::Rotation({ 1, 0, 0 }, kPi / 2, { 5, 5, 5 }) };
+    Transform frame;
+    for (const Transform& move : moves)
+    {
+        TransformMesh(mesh, move);
+        frame = frame.Then(move);
+    }
+    const OrientedBox box = FitOrientedBox(mesh);
+    const std::vector<Feature> features = FrameFeatures(frame, box);
+    REQUIRE(features.size() == kFrameFeatureCount);
+
+    // The file's origin and axes, moved the same way.
+    Point3 origin = { 0, 0, 0 }, x = { 1, 0, 0 }, y = { 0, 1, 0 }, z = { 0, 0, 1 };
+    for (const Transform& move : moves)
+    {
+        origin = move.Apply(origin);
+        x = move.ApplyDirection(x);
+        y = move.ApplyDirection(y);
+        z = move.ApplyDirection(z);
+    }
+    CHECK(features[0].name == "Scan XY plane");
+    CHECK(features[1].name == "Scan YZ plane");
+    CHECK(features[2].name == "Scan ZX plane");
+    CHECK(features[6].name == "Scan origin");
+    CHECK(features[6].kind == Feature::Kind::Point);
+    CHECK(Length(features[6].point - origin) < eps);
+
+    const Point3 normals[3] = { z, x, y };
+    for (int k = 0; k < 3; ++k)
+    {
+        const Feature& plane = features[k];
+        CHECK(plane.kind == Feature::Kind::Plane);
+        CHECK(Length(plane.direction - normals[k]) < eps);
+        CHECK(std::fabs(Dot(plane.point - origin, plane.direction)) < eps);      // on the plane through the origin
+        // Drawn by the scan: its point is the box's centre moved onto the plane.
+        const Point3 off = box.centre - plane.point;
+        CHECK(Length(off - plane.direction * Dot(off, plane.direction)) < eps);
+    }
+    const Point3 axes[3] = { x, y, z };
+    for (int k = 0; k < 3; ++k)
+    {
+        const Feature& axis = features[3 + k];
+        CHECK(axis.kind == Feature::Kind::Axis);
+        CHECK(Length(axis.direction - axes[k]) < eps);
+        const Point3 off = axis.point - origin;
+        CHECK(Length(off - axis.direction * Dot(off, axis.direction)) < eps);    // on the axis through the origin
+        CHECK(std::fabs(Dot(box.centre - axis.point, axis.direction)) < eps);   // level with the box's centre
+    }
+
+    // Scaling keeps the directions unit length.
+    const Transform scaled = frame.Then(Transform::Scaling(25.4, { 0, 0, 0 }));
+    for (const Feature& f : FrameFeatures(scaled, box))
+        if (f.kind != Feature::Kind::Point)
+            CHECK(std::fabs(Length(f.direction) - 1.0) < eps);
+}

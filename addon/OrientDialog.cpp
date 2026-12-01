@@ -540,7 +540,7 @@ int COrientDlg::ChosenFitted() const
     const ScanDocument* pScan = FindScan(m_sessionId);
     if (pScan == nullptr || pScan->chosen < 0)
         return -1;
-    const int index = pScan->chosen - static_cast<int>(scancore::BoxFeatures(pScan->box).size());
+    const int index = pScan->chosen - ScanDocument::FixedFeatureCount();
     return (index >= 0 && index < static_cast<int>(pScan->fitted.size())) ? index : -1;
 }
 

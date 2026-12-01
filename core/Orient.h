@@ -81,6 +81,15 @@ namespace scancore
     // direction), three axes and its centre.
     std::vector<Feature> BoxFeatures(const OrientedBox& box);
 
+    // The scan's own frame, as the scan file came from the scanner, carried
+    // through every move by frame (from the file's coordinates to now): "Scan XY
+    // plane", "Scan YZ plane", "Scan ZX plane", "Scan X axis", "Scan Y axis",
+    // "Scan Z axis" and "Scan origin". So they're drawn by the scan, each plane's
+    // point is the box's centre projected onto it, sized as the box's planes, and
+    // each axis's point the point on it nearest the box's centre.
+    const size_t kFrameFeatureCount = 7;
+    std::vector<Feature> FrameFeatures(const Transform& frame, const OrientedBox& box);
+
     // Each triangle's neighbours across its edges (-1 where there's none).
     std::vector<std::array<int, 3>> TriangleNeighbours(const Mesh& mesh);
 

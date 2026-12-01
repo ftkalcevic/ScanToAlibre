@@ -576,10 +576,13 @@ STDMETHODIMP CAddOnInterface::LoadData(struct IStream* pCustomData, BSTR session
 
     ScanDocument* pLoaded = AddScan(sessionId, MakeScanDocument(std::move(scan.mesh), scan.sourceName));
     pLoaded->fitted = std::move(scan.features);
+    pLoaded->frame = scan.frame;
     pLoaded->unsaved = false;
     ForgetUnreadData(sessionId);
-    Log(L"[load] the part's scan is %s, with %zu fitted planes and axes; Show Scan draws it",
-        ScanDisplayName(scan.sourceName).c_str(), pLoaded->fitted.size());
+    const scancore::Point3 origin = scan.frame.Apply({ 0, 0, 0 });
+    Log(L"[load] the part's scan is %s, with %zu fitted planes and axes, its own origin at %.3f, %.3f, %.3f; "
+        L"Show Scan draws it",
+        ScanDisplayName(scan.sourceName).c_str(), pLoaded->fitted.size(), origin.x, origin.y, origin.z);
     return S_OK;
 }
 
@@ -602,6 +605,7 @@ STDMETHODIMP CAddOnInterface::SaveData(struct IStream* pCustomData, BSTR session
         scan.mesh = pScan->mesh;
         scan.sourceName = pScan->sourceName;
         scan.features = pScan->fitted;
+        scan.frame = pScan->frame;
         bytes = scancore::WriteScanData(scan);
     }
     else if (const std::string* pUnread = FindUnreadData(sessionId))

@@ -181,7 +181,7 @@ TEST_CASE("scan data round trips, and newer or damaged data is refused")
     scan.sourceName = u8"C:\\scans\\cover \u00e9.ply";
 
     const std::string bytes = WriteScanData(scan);
-    CHECK(bytes.size() == 8 + 4 + 4 + 8 + 8 + 4 + scan.sourceName.size() + 4 * 12 + 2 * 12 + 4);
+    CHECK(bytes.size() == 8 + 4 + 4 + 8 + 8 + 4 + scan.sourceName.size() + 4 * 12 + 2 * 12 + 4 + 12 * 8);
 
     ScanData back;
     REQUIRE(ReadScanData(bytes, back, message) == ScanDataStatus::Ok);
@@ -201,7 +201,7 @@ TEST_CASE("scan data round trips, and newer or damaged data is refused")
     CHECK(ReadScanData(bytes.substr(0, bytes.size() - 1), back, message) == ScanDataStatus::Damaged);
     std::string badIndex = bytes;
     const uint32_t nine = 9;
-    std::memcpy(&badIndex[bytes.size() - 4], &nine, 4);
+    std::memcpy(&badIndex[bytes.size() - 4 - 4 - 12 * 8], &nine, 4);      // the last corner, before the count and frame
     CHECK(ReadScanData(badIndex, back, message) == ScanDataStatus::Damaged);
     CHECK(back.mesh.triangles.empty());
     std::string badCount = bytes;
@@ -250,7 +250,7 @@ TEST_CASE("fitted planes and axes are saved with the scan and read back")
 
     // A damaged feature (an unknown kind) is refused, not half read.
     std::string bytes = WriteScanData(scan);
-    const size_t firstKind = bytes.size() - (1 + 7 * 8 + 4 + mirror.name.size() + 1) -
+    const size_t firstKind = bytes.size() - 12 * 8 - (1 + 7 * 8 + 4 + mirror.name.size() + 1) -
                              (1 + 7 * 8 + 4 + axis.name.size() + 1) - (1 + 7 * 8 + 4 + plane.name.size() + 1);
     bytes[firstKind] = 7;
     CHECK(ReadScanData(bytes, back, message) == ScanDataStatus::Damaged);
@@ -259,6 +259,50 @@ TEST_CASE("fitted planes and axes are saved with the scan and read back")
     // Cut off part way through the features.
     const std::string whole = WriteScanData(scan);
     CHECK(ReadScanData(whole.substr(0, whole.size() - 5), back, message) == ScanDataStatus::Damaged);
+}
+
+TEST_CASE("the scan's frame is saved with the scan, and older data reads with the identity frame")
+{
+    ScanData scan;
+    std::string message;
+    ScanFileInfo info;
+    REQUIRE(ParseScanFile(BinaryPly(false), "Mesh.ply", scan.mesh, info, message));
+    Feature plane;
+    plane.kind = Feature::Kind::Plane;
+    plane.direction = { 0.0, 0.0, 1.0 };
+    plane.name = "Plane 1";
+    scan.features = { plane };
+    scan.frame = Transform::Rotation({ 0, 0, 1 }, 0.3, { 1, 2, 3 })
+                     .Then(Transform::Scaling(25.4, { 0, 0, 0 }))
+                     .Then(Transform::Translation({ -5.5, 7.25, 100.0 }));
+
+    ScanData back;
+    REQUIRE(ReadScanData(WriteScanData(scan), back, message) == ScanDataStatus::Ok);
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            CHECK(back.frame.m[r][c] == scan.frame.m[r][c]);
+    CHECK(back.frame.t.x == scan.frame.t.x);
+    CHECK(back.frame.t.y == scan.frame.t.y);
+    CHECK(back.frame.t.z == scan.frame.t.z);
+    REQUIRE(back.features.size() == 1);
+    CHECK(back.features[0].name == "Plane 1");
+
+    // Cut off in the frame.
+    const std::string whole = WriteScanData(scan);
+    CHECK(ReadScanData(whole.substr(0, whole.size() - 8), back, message) == ScanDataStatus::Damaged);
+
+    // Version 3 has no frame: the identity.
+    const std::string v3 = WriteScanDataVersion3(scan);
+    uint32_t version = 0;
+    std::memcpy(&version, v3.data() + 8, 4);
+    CHECK(version == 3);
+    REQUIRE(ReadScanData(v3, back, message) == ScanDataStatus::Ok);
+    REQUIRE(back.features.size() == 1);
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+            CHECK(back.frame.m[r][c] == (r == c ? 1.0 : 0.0));
+    CHECK(back.frame.t.x == 0.0);
+    CHECK(back.frame.t.z == 0.0);
 }
 
 TEST_CASE("scan data from version 2 reads, its planes of symmetry known by their names")

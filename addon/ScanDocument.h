@@ -45,6 +45,9 @@ struct ScanDocument
     std::vector<scancore::Feature> fitted;
     std::vector<int> selection;                 // triangle numbers, sorted
     scancore::AlignState align;
+    // The scan's own frame: from the scan file's coordinates to where the scan
+    // is now, every Move applied. Its planes, axes and origin are scan features.
+    scancore::Transform frame;
 
     // While the Orient dialog is open the view draws the box and planes, and its
     // push-down buttons say what a click does (at most one is down): Scan, a click
@@ -190,8 +193,11 @@ struct ScanDocument
     // The statistics and colours again, after the tolerance or range changes.
     void RebandCompare();
 
-    // The box's centre planes, axes and centre, then the fitted planes and axes.
+    // The box's centre planes, axes and centre, the scan's own frame's planes,
+    // axes and origin, then the fitted planes and axes.
     std::vector<scancore::Feature> Features() const;
+    // How many of Features() come before the fitted ones.
+    static int FixedFeatureCount();
 
     // The arrays the canvas takes, made once per level of detail, in the
     // part's model units: 1-based float vertices and normals, and 3 then three
@@ -245,6 +251,7 @@ private:
         std::vector<scancore::Feature> fitted;
         scancore::AlignState align;
         std::vector<scancore::Point3> picked;
+        scancore::Transform frame;
     };
     void Remember();
     void DrawingChanged(bool trianglesChanged);

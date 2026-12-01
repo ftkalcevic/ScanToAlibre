@@ -153,14 +153,18 @@ namespace
         v = scancore::Cross(plane.direction, u);
     }
 
-    // Colours: the box's A, B and C directions red, green and blue; fitted
-    // planes orange; the chosen one yellow.
+    // Colours: the box's A, B and C directions red, green and blue; the scan's
+    // own frame purple; fitted planes orange; the chosen one yellow.
     void FeatureColour(const Feature& feature, int index, bool chosen, long rgb[3])
     {
         static const long kColours[4][3] = { { 220, 60, 60 }, { 60, 170, 60 }, { 60, 110, 235 }, { 245, 140, 20 } };
+        static const long kFrame[3] = { 170, 90, 210 };
         static const long kChosen[3] = { 255, 215, 0 };
+        const int boxCount = ScanDocument::FixedFeatureCount() - static_cast<int>(scancore::kFrameFeatureCount);
         const long* c = kColours[3];
-        if (index < 7)
+        if (index >= boxCount && index < ScanDocument::FixedFeatureCount())
+            c = kFrame;
+        else if (index < boxCount)
         {
             const char letter = feature.name.empty() ? 'A' : feature.name.back();
             c = (letter == 'B') ? kColours[1] : (letter == 'C') ? kColours[2] : (letter == 'A') ? kColours[0]
