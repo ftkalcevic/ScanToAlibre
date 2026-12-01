@@ -157,6 +157,19 @@ namespace scancore
     std::vector<ProfileConstraint> MakeSymmetric(SectionResult& result, const SectionFrame& frame, double tolerance,
                                                  const SnapOptions& options);
 
+    // MakeSymmetric's first step for one closed loop (in the frame) crossing the
+    // symmetry line twice, for Section Series' loft sections:
+    // SymmetricLoopPoints gives the two halves averaged as a closed loop (the
+    // averaged half and its exact mirror image, not repeating its first point,
+    // the two points where it crosses the line exactly on it);
+    // SymmetricProfile gives the half fitted and mirrored, as MakeSymmetric
+    // does. Empty when options has no symmetry line or the loop doesn't cross it
+    // twice. gap grows to how far apart the two sides are at most.
+    std::vector<Vec2> SymmetricLoopPoints(const std::vector<Vec2>& points, const SnapOptions& options,
+                                          double tolerance, double& gap);
+    Profile SymmetricProfile(const std::vector<Vec2>& points, const SnapOptions& options, double tolerance,
+                             double& gap);
+
     // MakeSymmetric, then FindConstraints: the whole design intent.
     std::vector<ProfileConstraint> ApplyDesignIntent(SectionResult& result, const SectionFrame& frame,
                                                      double tolerance, const SnapOptions& options);

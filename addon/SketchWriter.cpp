@@ -781,9 +781,13 @@ bool CreateSeriesSketches(const std::wstring& sessionId, ScanDocument& scan, Ser
             }
             // Everything else (open polylines, scraps, and every polyline without
             // Create Loft) as Section fits it, with Section's design intent.
+            std::vector<size_t> placed(slice.section.slices.size(), SIZE_MAX);     // its index in profiles
             for (size_t k = 0; k < slice.section.slices.size(); ++k)
                 if (!inChain[k])
+                {
+                    placed[k] = profiles.size();
                     profiles.push_back(scancore::MapProfile(slice.section.profiles[k], slice.frame, frame));
+                }
             std::vector<std::vector<Vec2>> reference;
             std::vector<bool> closed;
             for (size_t k = 0; k < slice.section.reference.size(); ++k)
@@ -791,10 +795,28 @@ bool CreateSeriesSketches(const std::wstring& sessionId, ScanDocument& scan, Ser
                 reference.push_back(scancore::MapPoints(slice.section.reference[k], slice.frame, frame));
                 closed.push_back(slice.section.slices[k].closed);
             }
+            // Symmetric: the slice was made symmetric when it was fitted
+            // (SliceSeries), so its Symmetric constraints are kept for the
+            // profiles written here, and the symmetry line is worked out in the
+            // sketch's own axes for the construction line. The ends of a mapped
+            // profile's segments stay where they were, so the points still match.
+            ScanDocument::Section inSketch = base;
+            scan.SetSymmetryLine(inSketch, frame);
+            std::vector<ProfileConstraint> constraints;
+            for (const ProfileConstraint& c : slice.symmetricConstraints)
+                if (c.profile < placed.size() && c.otherProfile < placed.size() && placed[c.profile] != SIZE_MAX &&
+                    placed[c.otherProfile] != SIZE_MAX)
+                {
+                    ProfileConstraint moved = c;
+                    moved.profile = placed[c.profile];
+                    moved.otherProfile = placed[c.otherProfile];
+                    constraints.push_back(moved);
+                }
             // Horizontal and vertical are judged in the sketch's own axes.
             scancore::SnapOptions snap = base.snap;
             snap.symmetric = false;
-            const std::vector<ProfileConstraint> constraints = scancore::FindConstraints(profiles, snap);
+            const std::vector<ProfileConstraint> others = scancore::FindConstraints(profiles, snap);
+            constraints.insert(constraints.end(), others.begin(), others.end());
             // The matched loft sections after them, with their ends joined but no
             // design intent or rounded radii: Alibre's solver, fitting the split
             // pieces of a 219 mm arc to a rounded radius with tangents between them,
@@ -851,7 +873,8 @@ bool CreateSeriesSketches(const std::wstring& sessionId, ScanDocument& scan, Ser
             }
 
             SketchReport part;
-            WriteProfiles(sketch, profiles, constraints, reference, closed, fitted, raw, nullptr, unit, part, step);
+            WriteProfiles(sketch, profiles, constraints, reference, closed, fitted, raw,
+                          inSketch.snap.haveSymmetryLine ? &inSketch.snap : nullptr, unit, part, step);
             report.lines += part.lines;
             report.arcs += part.arcs;
             report.circles += part.circles;

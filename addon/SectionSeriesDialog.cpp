@@ -92,6 +92,7 @@ BEGIN_MESSAGE_MAP(CSectionSeriesDlg, CStepDialog)
     ON_BN_CLICKED(IDC_SEC_TANGENT, &CSectionSeriesDlg::OnIntentChanged)
     ON_BN_CLICKED(IDC_SEC_CONCENTRIC, &CSectionSeriesDlg::OnIntentChanged)
     ON_CBN_SELCHANGE(IDC_SEC_ROUND, &CSectionSeriesDlg::OnIntentChanged)
+    ON_BN_CLICKED(IDC_SEC_SYMMETRIC, &CSectionSeriesDlg::OnIntentChanged)
     ON_BN_CLICKED(IDC_SEC_CREATE_RAW, &CSectionSeriesDlg::OnSketchOptionsChanged)
     ON_BN_CLICKED(IDC_SEC_CREATE_FITTED, &CSectionSeriesDlg::OnSketchOptionsChanged)
     ON_BN_CLICKED(IDC_SEC_FIT_ARCS, &CSectionSeriesDlg::OnSketchOptionsChanged)
@@ -138,6 +139,7 @@ BOOL CSectionSeriesDlg::OnInitDialog()
         CheckDlgButton(IDC_SEC_HV, s.plane.snap.horizontalVertical ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SEC_TANGENT, s.plane.snap.tangent ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SEC_CONCENTRIC, s.plane.snap.concentric ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(IDC_SEC_SYMMETRIC, s.plane.snap.symmetric ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SEC_CREATE_RAW, s.plane.createRaw ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SEC_CREATE_FITTED, s.plane.createFitted ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SEC_FIT_ARCS, s.plane.snap.fitArcs ? BST_CHECKED : BST_UNCHECKED);
@@ -331,6 +333,20 @@ void CSectionSeriesDlg::UpdateFromScan()
                     more.Format(L" %zu shape%s followed, within %.3f mm of the slices; %zu guide curve%s.",
                                 r.chains.size(), Plural(r.chains.size()), worst, guides, Plural(guides));
                     result += more;
+                }
+                if (s.plane.snap.symmetric)
+                {
+                    CString symmetric;
+                    if (s.plane.symmetryName.empty())
+                        symmetric = L" Symmetric: no symmetry plane is square to this plane (fit one in Orient with "
+                                    L"Find Symmetry or Mid Plane, or Detect in Surface).";
+                    else
+                        symmetric.Format(L" Symmetric about %s: %zu loop%s cut at the line, %zu pair%s of loops; the "
+                                         L"scan's two sides differ by up to %.3f mm.",
+                                         static_cast<LPCWSTR>(Wide(s.plane.symmetryName)), r.symmetricSplit,
+                                         Plural(r.symmetricSplit), r.symmetricPaired, Plural(r.symmetricPaired),
+                                         r.symmetricGap);
+                    result += symmetric;
                 }
                 if (missed > 0 || r.openPolylines > 0 || scraps > 0)
                 {
@@ -601,13 +617,20 @@ void CSectionSeriesDlg::OnIntentChanged()
     if (m_filling || pScan == nullptr)
         return;
     // The design intent is worked out when the sketches are made, in each
-    // sketch's own axes, so nothing is fitted again.
+    // sketch's own axes, so nothing is fitted again, except for Symmetric,
+    // which changes the fit.
     scancore::SnapOptions& snap = pScan->series.plane.snap;
     snap.horizontalVertical = IsDlgButtonChecked(IDC_SEC_HV) == BST_CHECKED;
     snap.tangent = IsDlgButtonChecked(IDC_SEC_TANGENT) == BST_CHECKED;
     snap.concentric = IsDlgButtonChecked(IDC_SEC_CONCENTRIC) == BST_CHECKED;
     const int round = m_round.GetCurSel();
     snap.roundTo = (round >= 0 && round < 3) ? kRoundSteps[round] : 0.0;
+    const bool symmetric = IsDlgButtonChecked(IDC_SEC_SYMMETRIC) == BST_CHECKED;
+    if (symmetric != snap.symmetric)
+    {
+        snap.symmetric = symmetric;
+        Reslice();
+    }
 }
 
 void CSectionSeriesDlg::OnSketchOptionsChanged()

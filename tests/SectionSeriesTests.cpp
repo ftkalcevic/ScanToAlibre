@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -343,6 +344,113 @@ TEST_CASE("lines and arcs: a roof on a box is matched by splitting")
     {
         const Vec2 a = chain.profiles[s].segments[0].start, b = chain.profiles[s + 1].segments[0].start;
         CHECK(std::hypot(a.x - b.x, a.y - b.y) < 1.0);
+    }
+}
+
+TEST_CASE("symmetric: every section exactly symmetric about the line")
+{
+    // A tapered house shape, a little lopsided about x = 0 (its right side
+    // 0.02 mm further out): a floor across the line and a gable over it.
+    auto house = [](int r, int k) {
+        const double s = r == 0 ? 1.0 : 0.7;
+        const double z = r * 30.0;
+        const Point3 points[5] = { { -10 * s, -10 * s, z }, { 10.02 * s, -10 * s, z }, { 10.02 * s, 10 * s, z },
+                                   { 0, 18 * s, z }, { -10 * s, 10 * s, z } };
+        return points[k];
+    };
+    const Mesh mesh = RingMesh(2, 5 * kSide, [&](int r, int k) { return AlongSides(house, r, k, 5); }, true);
+    const SectionFrame base = BaseXY();
+    SeriesOptions options;
+    options.tolerance = 0.05;
+    options.symmetry.symmetric = true;
+    options.symmetry.haveSymmetryLine = true;
+    options.symmetry.symmetryPoint = base.ToPlane({ 0, 0, 0 });
+    options.symmetry.symmetryDirection = { Dot(Point3{ 0, 1, 0 }, base.xAxis), Dot(Point3{ 0, 1, 0 }, base.yAxis) };
+    const Vec2 o = options.symmetry.symmetryPoint, d = options.symmetry.symmetryDirection;
+    auto side = [&](const Vec2& p) { return (p.x - o.x) * -d.y + (p.y - o.y) * d.x; };
+    auto mirror = [&](const Vec2& p) {
+        const double s = side(p);
+        return Vec2{ p.x + 2.0 * s * d.y, p.y - 2.0 * s * d.x };
+    };
+    const std::vector<double> offsets = EvenOffsets(2.0, 28.0, 6);
+
+    // Fit Spline: points mirror each other, the start and the middle on the line.
+    const SeriesResult splines = SliceSeries(mesh, base, offsets, options);
+    REQUIRE(splines.chains.size() == 1);
+    const SeriesChain& chain = splines.chains[0];
+    CHECK(chain.symmetric);
+    CHECK(splines.symmetricLoops == 6);
+    CHECK(splines.symmetricGap > 0.005);
+    REQUIRE(chain.splines);
+    for (const std::vector<Vec2>& points : chain.spline)
+    {
+        const size_t n = points.size();
+        REQUIRE(n % 2 == 0);
+        CHECK(std::fabs(side(points[0])) < 1e-9);
+        CHECK(std::fabs(side(points[n / 2])) < 1e-9);
+        for (size_t k = 1; k < n / 2; ++k)
+        {
+            const Vec2 m = mirror(points[k]);
+            CHECK(std::hypot(m.x - points[n - k].x, m.y - points[n - k].y) < 1e-9);
+        }
+    }
+    // The guides come in mirror pairs, two of them on the line.
+    CHECK(chain.guides.size() % 2 == 0);
+
+    // Lines and arcs: every corner's mirror image is on the profile.
+    options.splines = false;
+    const SeriesResult lines = SliceSeries(mesh, base, offsets, options);
+    REQUIRE(lines.chains.size() == 1);
+    REQUIRE_FALSE(lines.chains[0].splines);
+    CHECK(lines.chains[0].symmetric);
+    for (const Profile& p : lines.chains[0].profiles)
+        for (const ProfileSegment& seg : p.segments)
+        {
+            REQUIRE(seg.kind == ProfileSegment::Kind::Line);
+            const Vec2 m = mirror(seg.start);
+            double nearest = 1e300;
+            for (const ProfileSegment& other : p.segments)
+            {
+                const Vec2 ab{ other.end.x - other.start.x, other.end.y - other.start.y };
+                const double l2 = ab.x * ab.x + ab.y * ab.y;
+                const double f =
+                    l2 > 0.0 ? std::clamp(((m.x - other.start.x) * ab.x + (m.y - other.start.y) * ab.y) / l2, 0.0, 1.0)
+                             : 0.0;
+                nearest = std::min(nearest, std::hypot(other.start.x + ab.x * f - m.x, other.start.y + ab.y * f - m.y));
+            }
+            CHECK(nearest < 1e-6);
+        }
+
+    // Without Create Loft: each slice made symmetric as Section makes it, with
+    // Symmetric constraints.
+    options.loft = false;
+    const SeriesResult plain = SliceSeries(mesh, base, offsets, options);
+    CHECK(plain.symmetricSplit == 6);
+    CHECK(plain.symmetricConstraints > 0);
+    for (const SeriesSlice& slice : plain.slices)
+    {
+        CHECK(slice.section.symmetricSplit == 1);
+        CHECK_FALSE(slice.symmetricConstraints.empty());
+    }
+
+    // Symmetric off: as before.
+    SeriesOptions off;
+    off.tolerance = 0.05;
+    SeriesOptions offWithLine = off;
+    offWithLine.symmetry = options.symmetry;
+    offWithLine.symmetry.symmetric = false;
+    const SeriesResult a = SliceSeries(mesh, base, offsets, off);
+    const SeriesResult b = SliceSeries(mesh, base, offsets, offWithLine);
+    REQUIRE(a.chains.size() == 1);
+    REQUIRE(b.chains.size() == 1);
+    CHECK_FALSE(b.chains[0].symmetric);
+    CHECK(b.symmetricLoops == 0);
+    REQUIRE(a.chains[0].spline.size() == b.chains[0].spline.size());
+    for (size_t s = 0; s < a.chains[0].spline.size(); ++s)
+    {
+        REQUIRE(a.chains[0].spline[s].size() == b.chains[0].spline[s].size());
+        for (size_t k = 0; k < a.chains[0].spline[s].size(); ++k)
+            CHECK(a.chains[0].spline[s][k].x == b.chains[0].spline[s][k].x);
     }
 }
 

@@ -10462,3 +10462,148 @@ Decisions are also recorded in the spec (`docs\SPEC.md`) and `CLAUDE.md`.
 > commit and push
 
 > <local-command-stdout>Compacted </local-command-stdout>
+
+### 🤖 Claude
+
+> I've committed Export Surface as 0090546 and pushed it to master. The commit has the button, the help page, the spec, CLAUDE.md, and Discussion.md, which I rebuilt just before committing. The working tree is now clean.
+>
+> Git warned that `CLAUDE.md` will be converted to CRLF. That's expected, because it's the one LF file.
+>
+> The only part tested in Alibre is the Trim check you did with the imported surfaces.
+
+### 🧑 Frank · 21:54
+
+> Add a symmetry constraint to section series, like in section
+
+### 🤖 Claude
+
+> Looking at how the series writes its sketches. Section Series already shares Section's fit options, but it turns symmetry off when it writes.
+
+> Questions:
+> - Section Series writes two kinds of profile. Slices that aren't lofted get Section's fit and design intent, and symmetry can work there exactly as it does in Section, with Symmetric constraints. Loft sections (splines, or matched lines and arcs) get no constraints on purpose, because Alibre's solver broke them. Which should the Symmetric box make symmetric?
+>   - Both (Recommended): Unlofted slices as in Section, with a construction line and Symmetric constraints. Loft sections made exactly symmetric in shape: each slice's two halves are averaged before matching, and spline points start on the line so they mirror. Loft sections get no constraints.
+>   - Unlofted slices only: Smaller. Exactly Section's behaviour for each slice that's written with Section's fit. Loft sections stay as fitted, not symmetric.
+
+### 🧑 Frank · 21:56
+
+> Answers:
+> - Section Series writes two kinds of profile. Slices that aren't lofted get Section's fit and design intent, and symmetry can work there exactly as it does in Section, with Symmetric constraints. Loft sections (splines, or matched lines and arcs) get no constraints on purpose, because Alibre's solver broke them. Which should the Symmetric box make symmetric?
+>   **Both (Recommended)**
+
+### 🤖 Claude
+
+> Plan:
+>
+> # Section Series: Symmetric, as in Section (ScanToAlibre)
+>
+> ## Context
+> Section has a "Symmetric about a symmetry plane square to this one" box. When it's ticked:
+> - `ScanDocument::SetSymmetryLine` finds the line where the symmetry plane meets the sketch.
+> - `scancore::MakeSymmetric` (`core\Section.cpp`) cuts each loop that crosses that line twice and averages its two halves. It fits one half and mirrors it, merging segments that run across the line. It also pairs mirror-image loops.
+> - `WriteProfiles` adds a construction line on the symmetry line, with Symmetric constraints about it.
+>
+> Section Series shares Section's fit options (`series.plane.snap`) but has no Symmetric box, and `CreateSeriesSketches` forces `snap.symmetric = false`.
+>
+> Frank wants the same box in Section Series. He chose **both**:
+> - Slices that aren't lofted (open polylines, scraps, and every slice when Create Loft is off) behave exactly as in Section, with constraints.
+> - Loft sections (splines, or matched lines and arcs) are made exactly symmetric in shape, but get no constraints. Loft sections stay unconstrained on purpose, because Alibre's solver broke them before.
+>
+> ## Core (`core\Section.*`, `core\SectionSeries.*`)
+> 1. **Split out the half-and-mirror step.** Take step 1 of `MakeSymmetric` (cut at the two crossings, average the halves, fit the half, merge across the line, mirror) and make it two public helpers:
+>    - `SymmetricLoopPoints(points, options, tolerance, &gap)` gives the averaged closed loop (the averaged half plus its mirror), or empty when the loop doesn't cross the line twice.
+>    - `SymmetricProfile(points, options, tolerance, &gap)` gives the closed symmetric `Profile`.
+>
+>    `MakeSymmetric` calls them, and its behaviour stays the same. The existing `SectionTests` symmetric cases check that.
+> 2. **`SeriesOptions`** gets a `SnapOptions symmetry`, using `symmetric`, `haveSymmetryLine`, `symmetryPoint` and `symmetryDirection`. The line is given in the base frame. Every slice frame is the base moved along the normal, and the symmetry plane is square to it, so the line is the same in every slice.
+> 3. **`SliceSeries`**, when symmetry is on:
+>    - Each slice's section goes through `MakeSymmetric(slice.section, slice.frame, ...)`. Its Symmetric constraints are kept in a new `SeriesSlice::symmetricConstraints`, and the split, paired and gap counts are summed into new `SeriesResult` fields.
+>    - Before matching, each closed `Loop` that crosses the line twice is replaced by `SymmetricLoopPoints`. Its area, centroid and measures are worked out again, so matching, corners and guides all see symmetric loops.
+> 4. **`FitChainLinesArcs`**: with symmetry on, each slice is fitted with `SymmetricProfile` instead of `FitProfile`. Segments are then split to match as before. Splitting adds points but keeps the shape, so the shape stays symmetric.
+> 5. **`FitChainSplines`**, with symmetry on and every slice of the chain crossing the line:
+>    - Each slice starts at its crossing of the line, not at the sharpest corner, taking the same crossing slice to slice.
+>    - The first half (from that crossing to the other one) is sampled with the existing pin and count rules for N/2 points.
+>    - The second half is its mirror image, and N is kept even.
+>
+>    A periodic chord-length spline through mirror-symmetric points is itself symmetric, so the loft sections come out exactly symmetric.
+> 6. Loops wholly on one side (mirror-image pairs) are made symmetric for unlofted slices by `MakeSymmetric`. In loft chains they stay as fitted. I'll note this in the help.
+>
+> ## Add-on
+> - **`addon\ScanToAlibre.rc`** (`IDD_SECTION_SERIES`):
+>   - Add `CONTROL "Symmetric about a symmetry plane square to this one",IDC_SEC_SYMMETRIC,...,15,379,220,10` in the Fit group. This reuses the Section ID, so no new resource ID is needed.
+>   - Grow the Fit group from 70 to 84, move everything below it down 14, and make the dialog 501 tall.
+> - **`addon\SectionSeriesDialog.cpp`**:
+>   - Fill and read the box (`snap.symmetric`).
+>   - Ticking or unticking it calls Refit (`UpdateSeries` and redraw), because it changes the fit. The other intent boxes don't refit.
+>   - The result text adds Section's line: "Symmetric about X: n pairs of points; the two sides differ by up to g mm", or "no symmetry plane is square to this plane (fit one in Orient...)".
+> - **`ScanDocument::UpdateSeries`**: call `SetSymmetryLine(s.plane, base)` and copy the snap's symmetry fields into `options.symmetry`. Log `[series] symmetric about ...` with the counts.
+> - **`CreateSeriesSketches`** (`addon\SketchWriter.cpp`):
+>   - Keep `snap.symmetric` as set.
+>   - For each sketch, work out the symmetry line in the sketch's own frame with `SetSymmetryLine` on a copy of `base`.
+>   - Take the slice's `symmetricConstraints` for profiles that aren't in a chain, renumbered to their places in `profiles`, and drop any that touch a chain profile. Append them to `FindConstraints` with `snap.symmetric = false`, so the slice isn't made symmetric twice. `MapProfile` keeps starts and ends, so the point indices stay valid.
+>   - Pass the sketch-frame `SnapOptions` to `WriteProfiles`, which adds the construction line when there are Symmetric constraints.
+>   - Loft profiles get no constraints, as now.
+> - The preview needs no change: it draws `slice.section.profiles` and the chains, which will now be symmetric.
+>
+> ## Docs
+> - **`help\ScanToAlibre.html`**, Section Series' Fit fields: add Symmetric. It works as in Section for slices that aren't lofted; loft sections are made exactly symmetric in shape, without constraints; mirror-image pairs of loops in a loft stay as fitted.
+> - Also in the help: the "A symmetric part" workflow step.
+> - **`docs\SPEC.md`**: the Section Series item (Frank's request, 1 December 2026, both kinds).
+> - **`CLAUDE.md`**: the current-state line.
+> - Keep CRLF, with no byte-order mark.
+>
+> ## Verification
+> 1. **New `SectionSeriesTests`**, using a slightly lopsided symmetric shape (two sides 0.02 mm different) and a symmetry line:
+>    - Fit Spline chains: each point's mirror image is another point, within 1e-9.
+>    - Lines and arcs chains: every profile's mirror image is the profile.
+>    - With loft off: each slice has Symmetric constraints.
+>    - With symmetry off: the result is unchanged.
+> 2. Run the existing `SectionTests` symmetric cases, which should pass unchanged. Then build Release and run `ScanCoreTests.exe`.
+> 3. Install with `deploy\install.ps1`, then run `python tools\BuildDiscussion.py`.
+> 4. Frank's tests in Alibre, using a scan with a symmetry plane from Find Symmetry, square to the series plane:
+>    1. Loft off: every sketch has the construction line and Symmetric constraints.
+>    2. Fit Spline loft: the sections look symmetric, and the loft builds.
+>    3. Lines and Arcs loft: the same checks.
+>    4. No symmetry plane: the result says so, and nothing breaks.
+>    5. Read the help.
+
+*(Frank approved the plan.)*
+
+### 🤖 Claude
+
+> I'm moving Section's half-and-mirror step into shared helpers. That step was blocked on a string match, and I've fixed it.
+
+> Now I'll look at the helper to check it.
+
+> Next, the declarations in Section.h and the series options.
+
+> The core changes for symmetric slices and loft sections are written. Now I'm wiring up the dialog's check box.
+
+> The dialog, the refit, and the sketch writing are done. Next I'm writing the tests, then I'll build.
+
+> The build is clean and all 115 test cases pass, including the new symmetric series test. Now I'm updating the help, the spec and CLAUDE.md.
+
+> Now install. Alibre has to be closed for this.
+
+> The administrator prompt was cancelled, so the add-on isn't installed. I'll rebuild the discussion and finish up.
+
+> Section Series now has Section's "Symmetric about a symmetry plane square to this one" box, in the Fit group. It isn't installed yet, because the administrator prompt was cancelled. The Release build is clean and all 115 test cases pass, including the new symmetric series test. Nothing is tested in Alibre or committed.
+>
+> The box uses the same symmetry plane as Section. When you tick or untick it, the series fits again.
+>
+> - **Slices that aren't lofted** (Create Loft off, plus open polylines and tiny loops) come out exactly as in Section, with a construction line on the symmetry line and Symmetric constraints.
+> - **Loft sections** are made exactly symmetric in shape, but get no constraints, as loft sections never do. Before the slices are matched, each loop's two sides are averaged. A spline then starts where its loop crosses the line, and its second half mirrors the first. Lines and arcs use Section's symmetric fit.
+> - **One gap:** two separate loops that mirror each other are made symmetric only when they're not lofted.
+> - **Result text:** it names the plane used and says how far apart the scan's two sides are. If no symmetry plane is square to the series' plane, it says so.
+>
+> To share the code, I moved Section's half-and-mirror step into helpers in `core\Section.cpp`. Section's own results are unchanged, and its symmetric tests still pass. I updated the help, `docs\SPEC.md` and `CLAUDE.md`, and rebuilt Discussion.md.
+>
+> What to test in Alibre, after installing and restarting it, using a scan with a symmetry plane (from Find Symmetry) square to the series plane:
+> 1. With Create Loft off, Create Sketches: each sketch should have the construction line and Symmetric constraints.
+> 2. Fit Spline with Create Loft: the sections should look symmetric, and the loft should build.
+> 3. Use lines and Arcs with Create Loft: the same checks.
+> 4. With no symmetry plane square to the series plane, the result should say so, and nothing should break.
+> 5. Read the help's Section Series "Fit and Sketch Options" part and the "A symmetric part" workflow.
+
+### 🧑 Frank · 22:09
+
+> Install it

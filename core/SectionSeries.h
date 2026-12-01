@@ -11,6 +11,11 @@
 // - lines and arcs: Section's fit in every slice, started at a corner common
 //   to every slice, with segments split (never moved) so every slice has the
 //   same number of segments between common corners.
+// With Symmetric, each loop crossing the symmetry line twice is first made
+// exactly symmetric (its two halves averaged); splines then start where it
+// crosses the line and their second half mirrors the first, and lines and
+// arcs are fitted as Section's symmetric fit, so each section is exactly
+// symmetric (loft sections still get no constraints).
 // Guide curves join matching points across the slices: the pinned or common
 // corners, or four points evenly spaced by arc length when there are none.
 //
@@ -37,6 +42,12 @@ namespace scancore
         bool guides = true;                 // Create Guide Curves (needs loft)
         double cornerDegrees = 30.0;        // a turn sharper than this is a corner
         size_t maxSplinePoints = 512;       // per loop; past it the spline is left as it is
+        // Symmetric (Section's box): with symmetry.symmetric and a symmetry
+        // line (in the base frame, the same in every slice's), each slice is made
+        // symmetric as Section makes it (MakeSymmetric), and each loop crossing
+        // the line twice is made exactly symmetric before matching, so the loft
+        // sections are too. Only the symmetry fields and fitArcs are used.
+        SnapOptions symmetry;
     };
 
     // Offsets strictly increasing and finite, at least one. Otherwise false,
@@ -58,6 +69,8 @@ namespace scancore
         size_t loops = 0;                   // closed loops used for matching
         size_t open = 0;                    // open polylines
         size_t scraps = 0;                  // tiny closed loops left out of matching
+        // Symmetric: MakeSymmetric's constraints for section.profiles.
+        std::vector<ProfileConstraint> symmetricConstraints;
     };
 
     // A run of slices with the same number of loops, each matched to the next.
@@ -75,6 +88,7 @@ namespace scancore
         std::vector<size_t> polyline;       // per slice: its index in that slice's section.slices
         bool splines = true;                // fitted as splines (also when lines and arcs fell back)
         bool fellBack = false;              // lines and arcs couldn't be matched; fitted as splines
+        bool symmetric = false;             // every slice's loop made exactly symmetric about the line
         // Fit Spline: per slice, N points in that slice's frame, anticlockwise,
         // the first the start (not repeated at the end).
         std::vector<std::vector<Vec2>> spline;
@@ -105,6 +119,11 @@ namespace scancore
         std::vector<SeriesGap> gaps;        // with loft: neighbouring sections that don't overlap
         size_t openPolylines = 0;
         std::vector<std::string> notes;     // what couldn't be matched, for the status line and log
+        // Symmetric: summed over the slices, MakeSymmetric's loops cut at the
+        // line and pairs of loops, and its constraints; closed loops made
+        // symmetric for matching; how far apart the scan's two sides are at most (mm).
+        size_t symmetricSplit = 0, symmetricPaired = 0, symmetricConstraints = 0, symmetricLoops = 0;
+        double symmetricGap = 0.0;
         double seconds = 0.0;
     };
 

@@ -179,10 +179,24 @@ void ScanDocument::UpdateSeries()
     scancore::SeriesOptions options = s.options;
     options.tolerance = s.plane.tolerance;
     options.fitArcs = s.plane.snap.fitArcs;
+    // Symmetric: the line where a symmetry plane meets the base plane, the same
+    // in every slice (its frame is the base's moved along the normal).
+    SetSymmetryLine(s.plane, base);
+    options.symmetry = s.plane.snap;
     s.result = scancore::SliceSeries(mesh, base, s.offsets, options);
     Log(L"[series] %S along (%.4f, %.4f, %.4f): %zu planes, %S; %zu chains, %zu open polylines, %.2f s",
         s.plane.planeName.c_str(), normal.x, normal.y, normal.z, s.offsets.size(),
         scancore::DescribeRuns(s.result).c_str(), s.result.chains.size(), s.result.openPolylines, s.result.seconds);
+    if (s.plane.snap.symmetric)
+        Log(L"[series] symmetric about %S: %zu loops cut at the line and %zu pairs of loops (%zu symmetric "
+            L"constraints), %zu loops made symmetric for matching, %zu of %zu shapes followed symmetric; sides up to "
+            L"%.4f mm apart",
+            s.plane.symmetryName.empty() ? "(no symmetry plane square to this one)" : s.plane.symmetryName.c_str(),
+            s.result.symmetricSplit, s.result.symmetricPaired, s.result.symmetricConstraints,
+            s.result.symmetricLoops,
+            static_cast<size_t>(std::count_if(s.result.chains.begin(), s.result.chains.end(),
+                                              [](const scancore::SeriesChain& c) { return c.symmetric; })),
+            s.result.chains.size(), s.result.symmetricGap);
     for (const std::string& note : s.result.notes)
         Log(L"[series] %S", note.c_str());
 }

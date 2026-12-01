@@ -795,63 +795,74 @@ namespace scancore
         return constraints;
     }
 
-    std::vector<ProfileConstraint> MakeSymmetric(SectionResult& result, const SectionFrame& frame, double tolerance,
-                                                 const SnapOptions& options)
+    namespace
     {
-        std::vector<ProfileConstraint> constraints;
-        result.symmetricSplit = result.symmetricPaired = 0;
-        result.symmetricGap = 0.0;
-        if (!options.symmetric || !options.haveSymmetryLine)
-            return constraints;
-        const Vec2 along = Unit2(options.symmetryDirection);
-        if (Length2(along) < 0.5)
-            return constraints;
-        const Vec2 across{ -along.y, along.x };
-        const Vec2 origin = options.symmetryPoint;
-        auto side = [&](const Vec2& p) { return Dot2(p - origin, across); };
-        auto mirror = [&](const Vec2& p) { return p - across * (2.0 * side(p)); };
-        auto mirrorDirection = [&](const Vec2& d) { return d - across * (2.0 * Dot2(d, across)); };
-        const double square = std::sin(options.symmetryDegrees * kPi / 180.0);
-
-        // A segment mirrored and run the other way: the loop's orientation is kept.
-        auto mirrored = [&](const ProfileSegment& s) {
-            ProfileSegment m = s;
-            m.start = mirror(s.end);
-            m.end = mirror(s.start);
-            m.centre = mirror(s.centre);
-            if (s.kind == ProfileSegment::Kind::Circle)
-                m.start = m.end = mirror(s.start);
-            m.fitPoint = mirror(s.fitPoint);
-            m.fitDirection = mirrorDirection(s.fitDirection) * -1.0;
-            m.fitCentre = mirror(s.fitCentre);
-            return m;
-        };
-        auto mirroredProfile = [&](const Profile& p) {
-            Profile m = p;
-            m.segments.clear();
-            for (size_t k = p.segments.size(); k-- > 0;)
-                m.segments.push_back(mirrored(p.segments[k]));
-            return m;
-        };
-
-        std::vector<std::vector<Vec2>> loops(result.slices.size());
-        for (size_t i = 0; i < result.slices.size(); ++i)
-            for (const Point3& p : result.slices[i].points)
-                loops[i].push_back(frame.ToPlane(p));
-        std::vector<char> changed(result.profiles.size(), 0);
-
-        // 1. Loops crossing the line twice: one half fitted, and its mirror image the other half.
-        for (size_t i = 0; i < loops.size() && i < result.profiles.size(); ++i)
+        // A symmetry line in a frame, from SnapOptions.
+        struct SymmetryLine
         {
-            const std::vector<Vec2>& q = loops[i];
-            if (!result.slices[i].closed || q.size() < 6)
-                continue;
+            Vec2 along, across, origin;
+            double square = 0.0;
+
+            bool Make(const SnapOptions& options)
+            {
+                if (!options.symmetric || !options.haveSymmetryLine)
+                    return false;
+                along = Unit2(options.symmetryDirection);
+                if (Length2(along) < 0.5)
+                    return false;
+                across = Vec2{ -along.y, along.x };
+                origin = options.symmetryPoint;
+                square = std::sin(options.symmetryDegrees * kPi / 180.0);
+                return true;
+            }
+            double Side(const Vec2& p) const { return Dot2(p - origin, across); }
+            Vec2 Mirror(const Vec2& p) const { return p - across * (2.0 * Side(p)); }
+            Vec2 MirrorDirection(const Vec2& d) const { return d - across * (2.0 * Dot2(d, across)); }
+            // A segment mirrored and run the other way: the loop's orientation is kept.
+            ProfileSegment Mirrored(const ProfileSegment& s) const
+            {
+                ProfileSegment m = s;
+                m.start = Mirror(s.end);
+                m.end = Mirror(s.start);
+                m.centre = Mirror(s.centre);
+                if (s.kind == ProfileSegment::Kind::Circle)
+                    m.start = m.end = Mirror(s.start);
+                m.fitPoint = Mirror(s.fitPoint);
+                m.fitDirection = MirrorDirection(s.fitDirection) * -1.0;
+                m.fitCentre = Mirror(s.fitCentre);
+                return m;
+            }
+            Profile MirroredProfile(const Profile& p) const
+            {
+                Profile m = p;
+                m.segments.clear();
+                for (size_t k = p.segments.size(); k-- > 0;)
+                    m.segments.push_back(Mirrored(p.segments[k]));
+                return m;
+            }
+        };
+
+        // A closed loop q crossing the line twice: cut there, its halves
+        // averaged; loopOut the averaged half and its mirror image (a closed
+        // loop, not repeating its first point), profileOut the half fitted and
+        // mirrored (see MakeSymmetric). False if it doesn't cross twice or the
+        // half has no fit. gap: how far apart the two sides are at most.
+        bool SymmetricHalves(const std::vector<Vec2>& q, const SymmetryLine& line, const SnapOptions& options,
+                             double tolerance, std::vector<Vec2>* loopOut, Profile* profileOut, double& gap)
+        {
+            const Vec2 along = line.along;
+            const double square = line.square;
+            auto side = [&](const Vec2& p) { return line.Side(p); };
+            auto mirror = [&](const Vec2& p) { return line.Mirror(p); };
+            auto mirrored = [&](const ProfileSegment& s) { return line.Mirrored(s); };
+            if (q.size() < 6)
+                return false;
             std::vector<size_t> crossings;      // edge k: from point k to k + 1
             for (size_t k = 0; k < q.size(); ++k)
                 if ((side(q[k]) >= 0.0) != (side(q[(k + 1) % q.size()]) >= 0.0))
                     crossings.push_back(k);
             if (crossings.size() != 2)
-                continue;
+                return false;
             auto cut = [&](size_t k) {
                 const Vec2& a = q[k];
                 const Vec2& b = q[(k + 1) % q.size()];
@@ -910,13 +921,22 @@ namespace scancore
                 {
                     averaged[k] = (p + nearest) * 0.5;
                     from = bestAt;
-                    result.symmetricGap = std::max(result.symmetricGap, best);
+                    gap = std::max(gap, best);
                 }
             }
+            if (loopOut != nullptr)
+            {
+                // The averaged half, then its mirror image back to the start.
+                *loopOut = averaged;
+                for (size_t k = averaged.size() - 1; k-- > 1;)
+                    loopOut->push_back(mirror(averaged[k]));
+            }
+            if (profileOut == nullptr)
+                return true;
             const Profile half = FitProfile(averaged, false, tolerance, options.fitArcs);
             const size_t m = half.segments.size();
             if (m == 0)
-                continue;
+                return false;
 
             // Where a segment meets its own mirror at the line, one segment across
             // it: a line within symmetryDegrees of square to the line, or an arc
@@ -1028,6 +1048,59 @@ namespace scancore
                     full.segments.push_back(mirrored(half.segments[k]));
                 }
             }
+            *profileOut = full;
+            return true;
+        }
+    }
+
+    std::vector<Vec2> SymmetricLoopPoints(const std::vector<Vec2>& points, const SnapOptions& options,
+                                          double tolerance, double& gap)
+    {
+        SymmetryLine line;
+        std::vector<Vec2> loop;
+        if (line.Make(options))
+            SymmetricHalves(points, line, options, tolerance, &loop, nullptr, gap);
+        return loop;
+    }
+
+    Profile SymmetricProfile(const std::vector<Vec2>& points, const SnapOptions& options, double tolerance,
+                             double& gap)
+    {
+        SymmetryLine line;
+        Profile profile;
+        if (line.Make(options))
+            SymmetricHalves(points, line, options, tolerance, nullptr, &profile, gap);
+        return profile;
+    }
+
+    std::vector<ProfileConstraint> MakeSymmetric(SectionResult& result, const SectionFrame& frame, double tolerance,
+                                                 const SnapOptions& options)
+    {
+        std::vector<ProfileConstraint> constraints;
+        result.symmetricSplit = result.symmetricPaired = 0;
+        result.symmetricGap = 0.0;
+        SymmetryLine line;
+        if (!line.Make(options))
+            return constraints;
+        const Vec2 origin = line.origin;
+        auto side = [&](const Vec2& p) { return line.Side(p); };
+        auto mirror = [&](const Vec2& p) { return line.Mirror(p); };
+        auto mirroredProfile = [&](const Profile& p) { return line.MirroredProfile(p); };
+
+        std::vector<std::vector<Vec2>> loops(result.slices.size());
+        for (size_t i = 0; i < result.slices.size(); ++i)
+            for (const Point3& p : result.slices[i].points)
+                loops[i].push_back(frame.ToPlane(p));
+        std::vector<char> changed(result.profiles.size(), 0);
+
+        // 1. Loops crossing the line twice: one half fitted, and its mirror image the other half.
+        for (size_t i = 0; i < loops.size() && i < result.profiles.size(); ++i)
+        {
+            if (!result.slices[i].closed)
+                continue;
+            Profile full;
+            if (!SymmetricHalves(loops[i], line, options, tolerance, nullptr, &full, result.symmetricGap))
+                continue;
             result.profiles[i] = full;
             changed[i] = 1;
             ++result.symmetricSplit;

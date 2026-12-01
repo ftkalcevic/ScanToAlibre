@@ -139,7 +139,8 @@ its own section of this page.</p>
   <li>Align the symmetry plane to Alibre's YZ-Plane (Scan, click the plane; To, click YZ-Plane; Align).</li>
   <li>In <b>Section</b> or <b>Silhouette</b>, tick <b>Symmetric about a symmetry plane square to this one</b>.
       The sketch comes out exactly symmetric, with a construction line on the symmetry line and Alibre's
-      Symmetric constraints about it.</li>
+      Symmetric constraints about it. <b>Section Series</b> has the same box: every slice, and the loft
+      through them, comes out symmetric.</li>
   <li>In <b>Surface</b>, push <b>Detect</b> to tick the world planes the scan is symmetric about, so the
       surface is mirrored exactly.</li>
   <li>For two separate surfaces that are mirror images, such as a left and a right panel, select both in
@@ -450,6 +451,17 @@ green, and the guide curves dark green.</p>
 <p>Tolerance, Horizontal and vertical, Tangent, Concentric, Round radii to, Create Raw Sketch, Create Fitted
 Sketch and Fit arcs work as in <a href="#section">Section</a>. Sections that are lofted get their ends joined
 but no other constraints or dimensions, so Alibre's solver can't move them.</p>
+<dl>
+  <dt>Symmetric about a symmetry plane square to this one</dt><dd>Makes every slice exactly symmetric about
+      the same symmetry plane Section uses (from Find Symmetry or Mid Plane in Orient, or one Surface's Detect
+      found), which must be square to the series' plane. Slices that aren't lofted (with Create Loft off, and
+      open polylines and tiny loops) come out as in Section, with a construction line on the symmetry line and
+      Symmetric constraints. Lofted sections are made exactly symmetric in shape: each loop's two sides are
+      averaged before the slices are matched, a spline starts where the loop crosses the line and its second
+      half mirrors the first, and lines and arcs are Section's symmetric fit. They get no constraints, as other
+      loft sections. A pair of separate loops that mirror each other is made symmetric only when it isn't
+      lofted. The result says which plane is used and how far apart the scan's two sides are.</dd>
+</dl>
 <dl>
   <dt>Result</dt><dd>The runs of matching slices and what each fit makes.</dd>
   <dt>Status line</dt><dd>What the last action did.</dd>

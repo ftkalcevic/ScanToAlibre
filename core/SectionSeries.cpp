@@ -28,6 +28,18 @@ namespace scancore
             return d > kPi ? 2.0 * kPi - d : d;
         }
 
+        // p mirrored across the symmetry line of options (a unit direction is
+        // worked out here).
+        Vec2 MirrorAcross(const Vec2& p, const SnapOptions& options)
+        {
+            const double l = Len(options.symmetryDirection);
+            if (l <= 0.0)
+                return p;
+            const Vec2 across{ -options.symmetryDirection.y / l, options.symmetryDirection.x / l };
+            const double d = Dot2(Sub(p, options.symmetryPoint), across);
+            return Sub(p, Scale(across, 2.0 * d));
+        }
+
         // A closed loop in its slice's frame, anticlockwise.
         struct Loop
         {
@@ -37,6 +49,10 @@ namespace scancore
             double perimeter = 0.0;
             double area = 0.0;
             Vec2 centroid;
+            // Symmetric: made exactly symmetric about the line, crossing it at
+            // point 0 and at otherCrossing.
+            bool symmetric = false;
+            size_t otherCrossing = 0;
 
             void Measure()
             {
@@ -389,7 +405,26 @@ namespace scancore
             // point at its angle, keeping the seam straight).
             std::vector<double> start(S, 0.0);
             std::vector<int> startCorner(S, -1);
-            for (size_t s = 0; s < S; ++s)
+            // Symmetric: each slice starts where its loop crosses the line (the
+            // crossing nearer the last start), and only the first half, start
+            // to the other crossing (half[s] long), is sampled; the second
+            // half is its mirror image.
+            const bool symmetric = chain.symmetric;
+            std::vector<double> half(S, 0.0);
+            for (size_t s = 0; symmetric && s < S; ++s)
+            {
+                const Loop& loop = loops[s];
+                const double other = loop.along[loop.otherCrossing];
+                bool fromOther = false;
+                if (s > 0)
+                {
+                    const Vec2 last = loops[s - 1].At(start[s - 1]);
+                    fromOther = Len(Sub(loop.points[loop.otherCrossing], last)) < Len(Sub(loop.points[0], last));
+                }
+                start[s] = fromOther ? other : 0.0;
+                half[s] = fromOther ? loop.perimeter - other : other;
+            }
+            for (size_t s = 0; !symmetric && s < S; ++s)
             {
                 const Loop& loop = loops[s];
                 if (s == 0)
@@ -417,13 +452,19 @@ namespace scancore
             {
                 std::vector<double> u(S);
                 bool atStart = false;
+                bool secondHalf = false;
                 for (size_t s = 0; s < S; ++s)
                 {
                     u[s] = FromStart(corners[s][track[s]].t, start[s], loops[s].perimeter);
                     const double gap = std::min(u[s], loops[s].perimeter - u[s]);
                     atStart = atStart || gap < 1e-9 || track[s] == startCorner[s];
+                    // Symmetric: a corner on (or within the tolerance of) a
+                    // crossing, or in the second half, isn't pinned; the first
+                    // half's corners are mirrored there.
+                    if (symmetric)
+                        secondHalf = secondHalf || u[s] < options.tolerance || u[s] > half[s] - options.tolerance;
                 }
-                if (!atStart)
+                if (!atStart && !secondHalf)
                     pinned.push_back(u);
             }
             std::sort(pinned.begin(), pinned.end(),
@@ -438,14 +479,14 @@ namespace scancore
                 if (inOrder)
                     ordered.push_back(u);
             }
-            chain.corners = ordered.size() + (startCorner[0] >= 0 ? 1 : 0);
+            chain.corners = symmetric ? 2 * ordered.size() : ordered.size() + (startCorner[0] >= 0 ? 1 : 0);
 
             // Stretches between the pins, and each one's share of the loop on average.
             const size_t J = ordered.size() + 1;
             std::vector<double> share(J, 0.0);
             for (size_t s = 0; s < S; ++s)
             {
-                const double P = loops[s].perimeter;
+                const double P = symmetric ? half[s] : loops[s].perimeter;
                 double from = 0.0;
                 for (size_t j = 0; j < J; ++j)
                 {
@@ -482,14 +523,25 @@ namespace scancore
             };
             auto samplesOf = [&](size_t s, const std::vector<size_t>& n) {
                 std::vector<Vec2> out;
-                const double P = loops[s].perimeter;
+                const Loop& loop = loops[s];
+                const double P = symmetric ? half[s] : loop.perimeter;
                 double from = 0.0;
                 for (size_t j = 0; j < J; ++j)
                 {
                     const double to = (j + 1 < J) ? ordered[j][s] : P;
                     for (size_t i = 0; i < n[j]; ++i)
-                        out.push_back(loops[s].At(start[s] + from + (to - from) * static_cast<double>(i) / n[j]));
+                        out.push_back(loop.At(start[s] + from + (to - from) * static_cast<double>(i) / n[j]));
                     from = to;
+                }
+                if (symmetric && !out.empty())
+                {
+                    // The crossings exactly, then the first half's mirror image back.
+                    const bool fromOther = start[s] > 0.0;
+                    out[0] = fromOther ? loop.points[loop.otherCrossing] : loop.points[0];
+                    const size_t m = out.size();
+                    out.push_back(fromOther ? loop.points[0] : loop.points[loop.otherCrossing]);
+                    for (size_t i = m; i-- > 1;)
+                        out.push_back(MirrorAcross(out[i], options.symmetry));
                 }
                 return out;
             };
@@ -503,7 +555,7 @@ namespace scancore
             double worst = 0.0;
             for (;;)
             {
-                n = counts(N);
+                n = counts(symmetric ? N / 2 : N);
                 worst = 0.0;
                 for (size_t s = 0; s < S; ++s)
                 {
@@ -521,7 +573,28 @@ namespace scancore
             // Guides: the start if it's a corner, and each pinned corner; with
             // none, four points evenly spaced by arc length.
             std::vector<size_t> guideIndex;
-            if (chain.corners > 0)
+            if (symmetric)
+            {
+                // The crossings, the first half's pinned corners and their mirror images.
+                const size_t total = samples[0].size();
+                guideIndex.push_back(0);
+                guideIndex.push_back(total / 2);
+                size_t index = 0;
+                for (size_t j = 0; j + 1 < J; ++j)
+                {
+                    index += n[j];
+                    guideIndex.push_back(index);
+                    guideIndex.push_back(total - index);
+                }
+                if (J == 1)
+                {
+                    guideIndex.push_back(total / 4);
+                    guideIndex.push_back(total - total / 4);
+                }
+                std::sort(guideIndex.begin(), guideIndex.end());
+                guideIndex.erase(std::unique(guideIndex.begin(), guideIndex.end()), guideIndex.end());
+            }
+            else if (chain.corners > 0)
             {
                 if (startCorner[0] >= 0)
                     guideIndex.push_back(0);
@@ -640,7 +713,16 @@ namespace scancore
             std::vector<Profile> profiles(S);
             for (size_t s = 0; s < S; ++s)
             {
-                profiles[s] = FitProfile(loops[s].points, true, options.tolerance, options.fitArcs);
+                if (chain.symmetric)
+                {
+                    // Section's symmetric fit: the half fitted and mirrored.
+                    SnapOptions symmetry = options.symmetry;
+                    symmetry.fitArcs = options.fitArcs;
+                    double gap = 0.0;
+                    profiles[s] = SymmetricProfile(loops[s].points, symmetry, options.tolerance, gap);
+                }
+                if (profiles[s].segments.empty())
+                    profiles[s] = FitProfile(loops[s].points, true, options.tolerance, options.fitArcs);
                 if (profiles[s].segments.empty())
                 {
                     why = "a slice has no fit";
@@ -1161,6 +1243,9 @@ namespace scancore
         const auto started = std::chrono::steady_clock::now();
         SeriesResult result;
         const Point3 normal = base.Normal();
+        SnapOptions symmetry = options.symmetry;
+        symmetry.fitArcs = options.fitArcs;
+        const bool symmetric = symmetry.symmetric && symmetry.haveSymmetryLine;
         std::vector<std::vector<Loop>> loops(offsets.size());
         for (size_t s = 0; s < offsets.size(); ++s)
         {
@@ -1169,6 +1254,17 @@ namespace scancore
             slice.frame = base;
             slice.frame.origin = base.origin + normal * offsets[s];
             slice.section = SectionMesh(mesh, slice.frame, options.tolerance, 0.01, options.fitArcs);
+            if (symmetric)
+            {
+                slice.symmetricConstraints = MakeSymmetric(slice.section, slice.frame, options.tolerance, symmetry);
+                slice.section.largestDeviation = 0.0;
+                for (const Profile& p : slice.section.profiles)
+                    slice.section.largestDeviation = std::max(slice.section.largestDeviation, p.largestDeviation);
+                result.symmetricSplit += slice.section.symmetricSplit;
+                result.symmetricPaired += slice.section.symmetricPaired;
+                result.symmetricConstraints += slice.symmetricConstraints.size();
+                result.symmetricGap = std::max(result.symmetricGap, slice.section.symmetricGap);
+            }
             // Closed loops, anticlockwise; tiny scraps left out of matching.
             double largest = 0.0;
             std::vector<Loop> found;
@@ -1189,6 +1285,22 @@ namespace scancore
                 {
                     std::reverse(loop.points.begin(), loop.points.end());
                     loop.area = -loop.area;
+                }
+                if (symmetric)
+                {
+                    // Exactly symmetric before matching, so the loft sections are too.
+                    double gap = 0.0;
+                    std::vector<Vec2> even = SymmetricLoopPoints(loop.points, symmetry, options.tolerance, gap);
+                    if (even.size() >= 4)
+                    {
+                        loop.points = std::move(even);
+                        loop.symmetric = true;
+                        loop.otherCrossing = loop.points.size() / 2;
+                        AreaAndCentroid(loop.points, loop.area, loop.centroid);
+                        loop.area = std::fabs(loop.area);
+                        result.symmetricGap = std::max(result.symmetricGap, gap);
+                        ++result.symmetricLoops;
+                    }
                 }
                 loop.Measure();
                 largest = std::max(largest, loop.area);
@@ -1246,6 +1358,9 @@ namespace scancore
                     if (s < run.lastSlice)
                         index = toNext[s][index];
                 }
+                chain.symmetric = symmetric;
+                for (const Loop& loop : chainLoops)
+                    chain.symmetric = chain.symmetric && loop.symmetric;
                 std::string why;
                 if (!options.splines)
                 {
