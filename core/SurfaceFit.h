@@ -64,6 +64,11 @@ namespace scancore
         // (s, t) mm, closed, not repeating its first point.
         SurfaceFrame sketchFrame;
         std::vector<std::array<double, 2>> sketchOutline;
+        // A mirrored pair: the selection's points beyond this plane are folded
+        // across it, one surface is fitted to both sides, and its mirror image
+        // is the second of the pair. The normal needn't be unit length.
+        bool mirrorPair = false;
+        Point3 mirrorPoint, mirrorNormal;
         double tolerance = 0.05;        // mm, for 99% of the points
         double smoothing = 0.2;         // 0 to 1
         int maxControlPoints = 40;      // each way
@@ -86,6 +91,16 @@ namespace scancore
         std::vector<Point3> outline;
 
         size_t samples = 0;             // fitted, with mirrored ones
+
+        // A mirrored pair: the surface's mirror image across the plane (u
+        // reversed, so the trim stays anticlockwise), its trim, and how well
+        // the selection's vertices on each side fit (folded ones on the far side).
+        bool mirrored = false;
+        BSplineSurface mirrorSurface;
+        std::vector<std::array<double, 2>> mirrorOutlineUV;
+        std::vector<Point3> mirrorOutline;
+        size_t nearSamples = 0, farSamples = 0;
+        double nearRms = 0.0, farRms = 0.0;
         double largest = 0.0;           // mm, along the normal
         double within99 = 0.0;          // 99% of the samples are within this
         double rms = 0.0;
@@ -97,6 +112,14 @@ namespace scancore
     // three symmetry planes).
     bool SurfaceBaseFrame(const Mesh& mesh, const std::vector<int>& triangles, const SurfaceFitOptions& options,
                           SurfaceFrame& frame, std::string& message);
+
+    // The scan with each triangle whose middle is on the far side of the plane
+    // reflected across it, winding reversed; the triangle numbers stay the
+    // same. nearSide +1 keeps the side the normal points to, -1 the other.
+    Mesh FoldMesh(const Mesh& mesh, const Point3& point, const Point3& normal, int nearSide);
+
+    // p reflected across the plane through point with the unit normal n.
+    Point3 ReflectPoint(const Point3& p, const Point3& point, const Point3& n);
 
     SurfaceFitResult FitScanSurface(const Mesh& mesh, const std::vector<int>& triangles,
                                     const SurfaceFitOptions& options);

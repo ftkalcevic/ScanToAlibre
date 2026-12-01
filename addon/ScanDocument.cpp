@@ -302,7 +302,11 @@ void ScanDocument::UpdateSurface()
             L"%.4f, RMS %.4f; outline %zu points; %.2f s",
             selection.size(), r.samples, r.surface.countU, r.surface.countV, r.largest, r.within99, r.rms,
             r.outline.size(), r.seconds);
-    else
+    if (r.ok && r.mirrored)
+        Log(L"[surface] mirrored pair across %S: %zu points this side (RMS %.4f mm), %zu folded from the other (RMS "
+            L"%.4f mm)",
+            surface.mirrorName.c_str(), r.nearSamples, r.nearRms, r.farSamples, r.farRms);
+    if (!r.ok)
         Log(L"[surface] no fit for %zu triangles: %S", selection.size(), r.message.c_str());
 }
 

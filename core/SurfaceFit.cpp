@@ -586,8 +586,9 @@ namespace scancore
         return Dot(Evaluate(result.surface, u, v) - result.frame.origin, result.frame.n);
     }
 
-    SurfaceFitResult FitScanSurface(const Mesh& mesh, const std::vector<int>& triangles,
-                                    const SurfaceFitOptions& options)
+    // One height-field surface, without the mirrored pair.
+    static SurfaceFitResult FitHeightField(const Mesh& mesh, const std::vector<int>& triangles,
+                                           const SurfaceFitOptions& options)
     {
         const auto start = std::chrono::steady_clock::now();
         SurfaceFitResult result;
@@ -891,6 +892,183 @@ namespace scancore
 
         result.ok = true;
         result.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        return result;
+    }
+
+    Point3 ReflectPoint(const Point3& p, const Point3& point, const Point3& n)
+    {
+        return p - n * (2.0 * Dot(p - point, n));
+    }
+
+    Mesh FoldMesh(const Mesh& mesh, const Point3& point, const Point3& normal, int nearSide)
+    {
+        const Point3 n = Normalised(normal);
+        const Point3 keep = n * (nearSide < 0 ? -1.0 : 1.0);
+        Mesh folded;
+        folded.vertices = mesh.vertices;
+        folded.triangles = mesh.triangles;
+        std::vector<int> copyOf(mesh.vertices.size(), -1);
+        for (auto& tri : folded.triangles)
+        {
+            const Point3 middle = (mesh.vertices[tri[0]] + mesh.vertices[tri[1]] + mesh.vertices[tri[2]]) / 3.0;
+            if (Dot(middle - point, keep) >= 0.0)
+                continue;
+            std::array<int, 3> copies{};
+            for (int c = 0; c < 3; ++c)
+            {
+                int& copy = copyOf[tri[c]];
+                if (copy < 0)
+                {
+                    copy = static_cast<int>(folded.vertices.size());
+                    folded.vertices.push_back(ReflectPoint(mesh.vertices[tri[c]], point, n));
+                }
+                copies[c] = copy;
+            }
+            tri = { copies[0], copies[2], copies[1] };      // a reflection turns the winding round
+        }
+        return folded;
+    }
+
+    SurfaceFitResult FitScanSurface(const Mesh& mesh, const std::vector<int>& triangles,
+                                    const SurfaceFitOptions& options)
+    {
+        if (!options.mirrorPair)
+            return FitHeightField(mesh, triangles, options);
+
+        SurfaceFitResult result;
+        if (triangles.empty())
+        {
+            result.message = "Select some of the scan first.";
+            return result;
+        }
+        const Point3 n = Normalised(options.mirrorNormal);
+        if (!(Length(n) > 0.5))
+        {
+            result.message = "Pick the mirror plane.";
+            return result;
+        }
+        const Point3& point = options.mirrorPoint;
+        const bool ticked[3] = { options.symmetryYZ, options.symmetryZX, options.symmetryXY };
+        const Point3 axes[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+        for (int k = 0; k < 3; ++k)
+            if (ticked[k] && std::fabs(Dot(axes[k], n)) > 0.999)
+            {
+                result.message = "The mirror plane is parallel to a ticked symmetry plane, which would make the pair "
+                                 "one surface. Untick that symmetry plane.";
+                return result;
+            }
+
+        // The near side holds more of the selection's area.
+        double plus = 0.0, minus = 0.0;
+        for (int t : triangles)
+        {
+            const auto& tri = mesh.triangles[t];
+            const Point3 middle = (mesh.vertices[tri[0]] + mesh.vertices[tri[1]] + mesh.vertices[tri[2]]) / 3.0;
+            const double a = 0.5 * Length(TriangleCross(mesh, t));
+            (Dot(middle - point, n) >= 0.0 ? plus : minus) += a;
+        }
+        const int nearSide = (plus >= minus) ? 1 : -1;
+        const Point3 keep = n * static_cast<double>(nearSide);
+        auto fold = [&](const Point3& p) { return Dot(p - point, keep) < 0.0 ? ReflectPoint(p, point, n) : p; };
+
+        const Mesh folded = FoldMesh(mesh, point, n, nearSide);
+        SurfaceFitOptions half = options;
+        half.mirrorPair = false;
+
+        // The box's corners folded, and where the lines between them cross the
+        // plane, so the folded box reaches the plane.
+        if (!options.boxCorners.empty())
+        {
+            half.boxCorners.clear();
+            const auto& corners = options.boxCorners;
+            for (size_t i = 0; i < corners.size(); ++i)
+            {
+                half.boxCorners.push_back(fold(corners[i]));
+                for (size_t j = i + 1; j < corners.size(); ++j)
+                {
+                    const double a = Dot(corners[i] - point, n), b = Dot(corners[j] - point, n);
+                    if ((a < 0.0 && b > 0.0) || (a > 0.0 && b < 0.0))
+                        half.boxCorners.push_back(corners[i] + (corners[j] - corners[i]) * (a / (a - b)));
+                }
+            }
+        }
+
+        // A sketch on the far side is reflected to the near side.
+        if (options.sketchOutline.size() >= 3)
+        {
+            const SurfaceFrame& k = options.sketchFrame;
+            Point3 centre;
+            for (const auto& p : options.sketchOutline)
+                centre = centre + k.origin + k.u * p[0] + k.v * p[1];
+            centre = centre / static_cast<double>(options.sketchOutline.size());
+            if (Dot(centre - point, keep) < 0.0)
+            {
+                SurfaceFrame& r = half.sketchFrame;
+                r.origin = ReflectPoint(k.origin, point, n);
+                r.u = k.u - n * (2.0 * Dot(k.u, n));
+                r.v = k.v - n * (2.0 * Dot(k.v, n));
+                r.n = Cross(r.u, r.v);
+            }
+        }
+
+        result = FitHeightField(folded, triangles, half);
+        if (!result.ok)
+            return result;
+
+        // The mirror image, u reversed so it keeps its handedness.
+        const BSplineSurface& surface = result.surface;
+        BSplineSurface& mirror = result.mirrorSurface;
+        mirror = surface;
+        const int cu = surface.countU;
+        for (int j = 0; j < surface.countV; ++j)
+            for (int i = 0; i < cu; ++i)
+            {
+                const size_t from = static_cast<size_t>(cu - 1 - i) + static_cast<size_t>(j) * cu;
+                const size_t to = static_cast<size_t>(i) + static_cast<size_t>(j) * cu;
+                mirror.points[to] = ReflectPoint(surface.points[from], point, n);
+                if (!surface.weights.empty())
+                    mirror.weights[to] = surface.weights[from];
+            }
+        const size_t knots = surface.knotsU.size();
+        const double low = surface.knotsU.front(), high = surface.knotsU.back();
+        for (size_t i = 0; i < knots; ++i)
+            mirror.knotsU[i] = low + high - surface.knotsU[knots - 1 - i];
+        for (size_t i = result.outlineUV.size(); i-- > 0;)
+        {
+            const auto& p = result.outlineUV[i];
+            const std::array<double, 2> q{ low + high - p[0], p[1] };
+            result.mirrorOutlineUV.push_back(q);
+            result.mirrorOutline.push_back(Evaluate(mirror, q[0], q[1]));
+        }
+
+        // How well each side's selected vertices fit (folded ones on the far side).
+        std::vector<char> used(folded.vertices.size(), 0);
+        for (int t : triangles)
+            for (int c : folded.triangles[t])
+                used[c] = 1;
+        const size_t originals = mesh.vertices.size();
+        size_t count = 0;
+        for (char u : used)
+            count += u;
+        const size_t stride = std::max<size_t>(1, (count + options.maxSamples - 1) / std::max<size_t>(1, options.maxSamples));
+        const SurfaceFrame& f = result.frame;
+        double sums[2] = {};
+        size_t counts[2] = {}, k = 0;
+        for (size_t v = 0; v < used.size(); ++v)
+        {
+            if (!used[v] || k++ % stride != 0)
+                continue;
+            const Point3 d = folded.vertices[v] - f.origin;
+            const double r = SurfaceHeightAt(result, Dot(d, f.u), Dot(d, f.v)) - Dot(d, f.n);
+            const int side = (v >= originals) ? 1 : 0;
+            sums[side] += r * r;
+            ++counts[side];
+        }
+        result.nearSamples = counts[0];
+        result.farSamples = counts[1];
+        result.nearRms = counts[0] ? std::sqrt(sums[0] / counts[0]) : 0.0;
+        result.farRms = counts[1] ? std::sqrt(sums[1] / counts[1]) : 0.0;
+        result.mirrored = true;
         return result;
     }
 

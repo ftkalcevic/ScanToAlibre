@@ -321,7 +321,8 @@ STDMETHODIMP CScanViewCommand::On3DRender()
 
                 if (pScan->orienting)
                     DrawOrient(canvas, *pScan, false);
-                else if (pScan->Sectioning() && pScan->clickMode == ScanDocument::ClickMode::Scan)
+                else if ((pScan->Sectioning() || pScan->surfacing) &&
+                         pScan->clickMode == ScanDocument::ClickMode::Scan)
                     DrawOrient(canvas, *pScan, true);
                 if (pScan->Sectioning())
                     DrawSection(canvas, *pScan);
@@ -380,7 +381,8 @@ STDMETHODIMP CScanViewCommand::OnClick(long screenX, long screenY, enum ADDONMou
             ProbeScreenToWorld(screenX, screenY);
         }
         bool handled = false;
-        if (pScan->clickMode == ScanDocument::ClickMode::Scan && (pScan->orienting || pScan->Sectioning()))
+        if (pScan->clickMode == ScanDocument::ClickMode::Scan &&
+            (pScan->orienting || pScan->Sectioning() || pScan->surfacing))
             handled = PickFeature(*pScan, screenX, screenY);
         else if (pScan->orienting && pScan->clickMode == ScanDocument::ClickMode::MidPlane)
         {
@@ -456,7 +458,7 @@ bool CScanViewCommand::PickFeature(ScanDocument& scan, long x, long y)
     for (size_t i = 0; i < features.size(); ++i)
     {
         const Feature& f = features[i];
-        if (scan.Sectioning() && f.kind != Feature::Kind::Plane)
+        if ((scan.Sectioning() || scan.surfacing) && f.kind != Feature::Kind::Plane)
             continue;
         if (f.kind == Feature::Kind::Axis)
         {
@@ -522,7 +524,12 @@ bool CScanViewCommand::PickFeature(ScanDocument& scan, long x, long y)
         return false;
     }
     scan.chosen = best;
-    if (scan.Sectioning())
+    if (scan.surfacing)
+    {
+        const Feature& f = features[best];
+        SetMirrorPlane(scan, f.point, f.direction, f.name, false);
+    }
+    else if (scan.Sectioning())
     {
         const Feature& f = features[best];
         ScanDocument::Section& section = *scan.ActiveSection();
@@ -665,10 +672,40 @@ void CScanViewCommand::DrawSurface(IADAddOnCanvasDisplay* pCanvas, ScanDocument&
     if (const ScanDocument::DrawArrays* pSelection = scan.SelectionArrays())
         DrawMeshArrays(pCanvas, AddSegment(pCanvas, L"Surface selection", 245, 140, 20, true), *pSelection);
 
+    // The mirror plane, yellow, as a square round the scan's middle.
+    const ScanDocument::Surface& sf = scan.surface;
+    if (sf.options.mirrorPair && sf.haveMirror)
+    {
+        const Point3 n = scancore::Normalised(sf.options.mirrorNormal);
+        const Point3 middle = scan.bounds.Centre();
+        const Point3 c = middle - n * scancore::Dot(middle - sf.options.mirrorPoint, n);
+        const Point3 axes[3] = { { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
+        Point3 u = axes[0];
+        for (const Point3& a : axes)
+            if (std::fabs(scancore::Dot(a, n)) < std::fabs(scancore::Dot(u, n)))
+                u = a;
+        u = scancore::Normalised(u - n * scancore::Dot(u, n));
+        const Point3 v = scancore::Cross(n, u);
+        const double h = 0.6 * scancore::Length(scan.bounds.Size());
+        const __int64 planeSegment = AddSegment(pCanvas, L"Mirror plane", 245, 220, 40, true);
+        pCanvas->SetLineWeight(planeSegment, 2.0f);
+        DrawPolyline(pCanvas, planeSegment,
+                     { c + (u + v) * h, c + (v - u) * h, c - (u + v) * h, c + (u - v) * h, c + (u + v) * h }, unit);
+        DrawPolyline(pCanvas, planeSegment, { c - u * h, c + u * h }, unit);
+        DrawPolyline(pCanvas, planeSegment, { c - v * h, c + v * h }, unit);
+    }
+
     const scancore::SurfaceFitResult& r = scan.surface.result;
     if (!r.ok)
         return;
+    DrawFittedSurface(pCanvas, r.surface, r.outline, unit);
+    if (r.mirrored)
+        DrawFittedSurface(pCanvas, r.mirrorSurface, r.mirrorOutline, unit);
+}
 
+void CScanViewCommand::DrawFittedSurface(IADAddOnCanvasDisplay* pCanvas, const scancore::BSplineSurface& surface,
+                                         const std::vector<Point3>& outline, double unit)
+{
     // The surface as 21 lines each way, green.
     const int kLines = 20, kSteps = 60;
     const __int64 gridSegment = AddSegment(pCanvas, L"Fitted surface", 40, 190, 70, true);
@@ -679,8 +716,8 @@ void CScanViewCommand::DrawSurface(IADAddOnCanvasDisplay* pCanvas, ScanDocument&
         for (int i = 0; i <= kSteps; ++i)
         {
             const double b = static_cast<double>(i) / kSteps;
-            alongU.push_back(scancore::Evaluate(r.surface, b, a));
-            alongV.push_back(scancore::Evaluate(r.surface, a, b));
+            alongU.push_back(scancore::Evaluate(surface, b, a));
+            alongV.push_back(scancore::Evaluate(surface, a, b));
         }
         DrawPolyline(pCanvas, gridSegment, alongU, unit);
         DrawPolyline(pCanvas, gridSegment, alongV, unit);
@@ -688,7 +725,7 @@ void CScanViewCommand::DrawSurface(IADAddOnCanvasDisplay* pCanvas, ScanDocument&
 
     // The perimeter, thicker yellow: the outline it's trimmed to, or for an
     // untrimmed rectangle its edges, along the surface.
-    std::vector<Point3> loop = r.outline;
+    std::vector<Point3> loop = outline;
     if (loop.empty())
     {
         const int kEdgeSteps = 60;
@@ -699,7 +736,7 @@ void CScanViewCommand::DrawSurface(IADAddOnCanvasDisplay* pCanvas, ScanDocument&
                 const double f = static_cast<double>(i) / kEdgeSteps;
                 const double u = corners[side][0] + (corners[side + 1][0] - corners[side][0]) * f;
                 const double v = corners[side][1] + (corners[side + 1][1] - corners[side][1]) * f;
-                loop.push_back(scancore::Evaluate(r.surface, u, v));
+                loop.push_back(scancore::Evaluate(surface, u, v));
             }
     }
     const __int64 outlineSegment = AddSegment(pCanvas, L"Surface outline", 245, 200, 40, true);
@@ -975,6 +1012,29 @@ void CScanViewCommand::DrawSection(IADAddOnCanvasDisplay* pCanvas, ScanDocument&
     }
 }
 
+void CScanViewCommand::SetMirrorPlane(ScanDocument& scan, const Point3& point, const Point3& normal,
+                                      const std::string& name, bool alibre)
+{
+    ScanDocument::Surface& sf = scan.surface;
+    sf.haveMirror = true;
+    sf.mirrorName = name;
+    sf.mirrorAlibre = alibre;
+    sf.options.mirrorPoint = point;
+    sf.options.mirrorNormal = scancore::Normalised(normal);
+    scan.chosen = -1;
+    scan.clickMode = ScanDocument::ClickMode::None;     // one pick a press
+    Log(L"[surface] mirror plane %S: point (%.3f, %.3f, %.3f) mm, normal (%.4f, %.4f, %.4f)", name.c_str(), point.x,
+        point.y, point.z, sf.options.mirrorNormal.x, sf.options.mirrorNormal.y, sf.options.mirrorNormal.z);
+    if (sf.options.mirrorPair)
+    {
+        CWaitCursor wait;
+        scan.UpdateSurface();
+    }
+    SurfaceViewChanged();
+    if (m_site != nullptr)
+        m_site->InvalidateCanvas();
+}
+
 void CScanViewCommand::ReadSectionPlane(ScanDocument& scan)
 {
     IADSessionPtr session = theApp.m_pRoot->GetSessions()->GetItem(_variant_t(m_sessionId.c_str()));
@@ -988,10 +1048,6 @@ void CScanViewCommand::ReadSectionPlane(ScanDocument& scan)
     IDispatchPtr target = (proxy != nullptr) ? proxy->GetTarget() : item;
     const double unit = scan.MillimetresPerUnit();
 
-    ScanDocument::Section* pSection = scan.ActiveSection();
-    if (pSection == nullptr)
-        return;
-    ScanDocument::Section& section = *pSection;
     Point3 point, normal;
     std::string name;
     bool face = false;
@@ -1012,8 +1068,11 @@ void CScanViewCommand::ReadSectionPlane(ScanDocument& scan)
         IADPlanePtr plane = surface;
         if (plane == nullptr)
         {
-            Log(L"[section] the selected face isn't flat");
-            SectionViewChanged();
+            Log(L"[plane] the selected face isn't flat");
+            if (scan.surfacing)
+                SurfaceViewChanged();
+            else
+                SectionViewChanged();
             return;
         }
         IADPointPtr root = plane->GetRootPoint();
@@ -1043,10 +1102,19 @@ void CScanViewCommand::ReadSectionPlane(ScanDocument& scan)
             }
             pInfo->Release();
         }
-        Log(L"[section] Alibre's selection isn't a design plane or a face (proxy %d, %ld selected, type %s)",
+        Log(L"[plane] Alibre's selection isn't a design plane or a face (proxy %d, %ld selected, type %s)",
             proxy != nullptr ? 1 : 0, count, typeName.c_str());
         return;
     }
+    if (scan.surfacing)
+    {
+        SetMirrorPlane(scan, point, normal, name, true);
+        return;
+    }
+    ScanDocument::Section* pSection = scan.ActiveSection();
+    if (pSection == nullptr)
+        return;
+    ScanDocument::Section& section = *pSection;
     section.havePlane = true;
     section.planeName = name;
     section.point = point;
@@ -1072,7 +1140,8 @@ STDMETHODIMP CScanViewCommand::OnSelectionChange()
     AFX_MANAGE_STATE(AfxGetStaticModuleState());
 
     ScanDocument* pScan = FindScan(m_sessionId);
-    if (pScan != nullptr && pScan->Sectioning() && pScan->clickMode == ScanDocument::ClickMode::Target &&
+    if (pScan != nullptr && (pScan->Sectioning() || pScan->surfacing) &&
+        pScan->clickMode == ScanDocument::ClickMode::Target &&
         theApp.m_pRoot != nullptr)
     {
         try
@@ -1081,7 +1150,7 @@ STDMETHODIMP CScanViewCommand::OnSelectionChange()
         }
         catch (const _com_error& error)
         {
-            Log(L"[section] reading Alibre's selection failed: hr=0x%08X", static_cast<unsigned>(error.Error()));
+            Log(L"[plane] reading Alibre's selection failed: hr=0x%08X", static_cast<unsigned>(error.Error()));
         }
         return S_OK;
     }

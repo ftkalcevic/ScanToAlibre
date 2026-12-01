@@ -33,6 +33,8 @@ protected:
     afx_msg void OnDetect();
     afx_msg void OnSketchDropDown();
     afx_msg void OnSketchChosen();
+    afx_msg void OnPickMirrorAlibre();
+    afx_msg void OnPickMirrorScan();
 
     DECLARE_MESSAGE_MAP()
 
@@ -40,6 +42,8 @@ private:
     void SetStatus(const CString& text);
     void ToggleClickMode(int mode);
     void ShowClickMode();
+    // Nothing selected in Alibre, so clicking the plane still selected is a change.
+    void ClearAlibreSelection();
     // Greys the symmetry box of the base plane (a plane can't mirror across
     // itself), and with Use sketch the offset, which it doesn't use.
     void ShowSymmetryChoices();

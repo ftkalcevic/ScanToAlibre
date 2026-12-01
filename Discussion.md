@@ -10102,3 +10102,159 @@ Decisions are also recorded in the spec (`docs\SPEC.md`) and `CLAUDE.md`.
 > Core and tests pass. Now the add-on.
 
 > Builds and tests pass. Updating the docs.
+
+> The base plane can now be chosen with any perimeter, including Use sketch, and there's a new **Perimeter** base plane option. It's built and installed but not tried in Alibre yet, and nothing is committed. All 110 core tests pass, including new ones for these cases, and the installed add-on and help match the build.
+>
+> **What changed:**
+> - **Perimeter base plane:** this is a new radio button after ZX in the Base plane group. It makes the sketch chosen in the perimeter list the base plane, and it works with every perimeter. For example, you can use the scan bounding box or the selection on the sketch's plane. Offset still applies to those.
+> - **Use sketch with other base planes:** the Base plane buttons are no longer greyed. The sketch is now projected along whichever base plane's normal is chosen, so with XY it's the sketch seen from above.
+> - **Edge-on sketch:** a sketch standing edge-on to the base plane gets a message asking you to choose another base plane or Perimeter.
+> - **The switch to Perimeter isn't fixed:** picking Use sketch, or choosing a sketch from the list, sets the base plane to Perimeter once as a starting point. After that you can pick Auto, XY, YZ or ZX and it stays. It only switches back if you pick Use sketch again after another perimeter, or choose a sketch from the list again.
+> - **Unchanged:**
+>   - Offset is still greyed for Use sketch only.
+>   - Symmetry planes must be at right angles to the sketch when Perimeter is the base plane.
+> - **Plan change:** the sketch list is always enabled, rather than only when Perimeter or Use sketch is picked. Otherwise you couldn't choose a sketch to start with.
+>
+> I've updated the help page, `docs\SPEC.md` and `CLAUDE.md` to match.
+>
+> **To test in Alibre:**
+> 1. Pick Use sketch. Check that the base plane becomes Perimeter, the Base plane buttons stay usable, and Offset is greyed.
+> 2. With Use sketch on a tilted sketch, change the base plane to XY. Check that the trim is the sketch seen from above, and that XY stays chosen after you change other options.
+> 3. Choose Perimeter with Use scan bounding box, then with Use selection. Check that the surface is measured from the sketch's plane and that Offset works.
+> 4. Draw a sketch standing upright, use an XY base plane, and check for the edge-on message.
+> 5. Tick a symmetry plane with Perimeter as the base plane.
+> 6. Read the help page's Surface section, which now covers the Perimeter base plane and the new Use sketch behaviour.
+
+### 🧑 Frank · 19:25
+
+> commit and push
+
+### 🤖 Claude
+
+> I committed the Use sketch perimeter and the Perimeter base plane as `054d213` and pushed it to `master` on GitHub. The commit also includes the help, spec and `CLAUDE.md` updates. `Discussion.md` has been rebuilt since the commit, so its latest change isn't committed yet.
+
+### 🧑 Frank · 19:26
+
+> <local-command-stdout>Compacted </local-command-stdout>
+
+> next we want to be able to create 2 surfaces that are mirrored by a selected plane.  I don't want just a mirror duplication (I can probably do that in alibre) I want to take into account the mesh of the 2nd surface so both control the shape of the mirrored pair.  Can that be done?
+
+### 🤖 Claude
+
+> Questions:
+> - Yes, this can be done. Every selected point on the far side of the mirror plane is reflected onto the near side, and one surface is fitted to both sides' points together. That surface is inserted along with its exact mirror image, so both halves of the scan shape the pair equally. The existing Symmetry boxes do something different: they make one surface that spans the plane. Which planes should the mirror plane come from?
+>   - Scan or Alibre plane (Recommended): A pick button, as in Section: a scan plane (such as Symmetry plane 1 from Find Symmetry, or Mid Plane) or an Alibre design plane, at any position and angle.
+>   - World XY/YZ/ZX only: Like the existing Symmetry boxes. You align the scan's symmetry plane to a world plane in Orient first.
+> - How should the two sides be selected?
+>   - One selection, split (Recommended): Select the patch on both sides as usual. The plane divides the points, and the far side is folded onto the near side. Selecting only one side still gives the mirrored pair.
+>   - Two separate selections: Side A and Side B each have their own selection buttons, and each is mirrored onto the other.
+> - Where does the pair belong in the dialog?
+>   - New Mirrored pair group (Recommended): A 'Mirrored pair' check box plus the plane picker, separate from Symmetry. The Symmetry boxes still work on the fitted half, for example to make each half symmetric about another plane.
+>   - Replace Symmetry with a mode: A Symmetry mode with three choices: none, Symmetric (one surface across the plane), or Mirrored pair.
+
+### 🧑 Frank · 19:30
+
+> Answers:
+> - Yes, this can be done. Every selected point on the far side of the mirror plane is reflected onto the near side, and one surface is fitted to both sides' points together. That surface is inserted along with its exact mirror image, so both halves of the scan shape the pair equally. The existing Symmetry boxes do something different: they make one surface that spans the plane. Which planes should the mirror plane come from?
+>   **Scan or Alibre plane (Recommended)**
+> - How should the two sides be selected?
+>   **One selection, split (Recommended)**
+> - Where does the pair belong in the dialog?
+>   **New Mirrored pair group (Recommended)**
+
+### 🤖 Claude
+
+> I'm working out how the Section dialog picks scan and Alibre planes, so the mirror plane can be picked the same way. The plan comes next.
+
+> Plan:
+>
+> # Surface: a mirrored pair, fitted to both sides (ScanToAlibre)
+>
+> ## Context
+> Frank wants two surfaces that are mirror images across a chosen plane, such as a left and a right panel. A plain mirror copy, which Alibre can make, would trust one side only. Here both sides of the scan shape the pair: the far side's points are folded across the plane onto the near side, one surface is fitted to all of them, and that surface and its exact mirror image are both inserted. The existing Symmetry boxes are different: they make one surface that spans the plane.
+>
+> Frank's choices:
+> - The mirror plane is any scan plane (Find Symmetry, Mid Plane, the box or fitted planes, the scan's own XY/YZ/ZX) or an Alibre design plane or flat face. It's picked as in Section.
+> - One selection, as now; the plane splits it. Selecting only one side still gives the pair.
+> - A new "Mirrored pair" group, separate from Symmetry. The Symmetry boxes still apply to the fitted half.
+>
+> ## Core (`core\SurfaceFit.h/.cpp`), tested
+> - `SurfaceFitOptions` gets these fields:
+>   - `bool mirrorPair`
+>   - `Point3 mirrorPoint, mirrorNormal`
+> - `SurfaceFitResult` gets these fields:
+>   - `bool mirrored`
+>   - `BSplineSurface mirrorSurface`
+>   - `mirrorOutlineUV`, `mirrorOutline`
+>   - `size_t nearSamples, farSamples`
+>   - `double nearRms, farRms`: each side's fit, so the result line can say how far the two sides differ.
+> - `FitScanSurface`, when `mirrorPair` is set:
+>   1. Check the plane: its normal must be usable, and it must not be parallel to a ticked Symmetry plane (that would make the halves one surface). A plane that is identical to a ticked one is refused with a message.
+>   2. Near side: the side holding more of the selection's area.
+>   3. `FoldMesh`: a copy of the whole scan with the same triangle numbers, so the selection and Projection still work. Each triangle whose centroid is on the far side uses reflected copies of its vertices, with its winding reversed. Triangles near the plane stay whole.
+>   4. Box uses the box round the folded scan.
+>   5. A sketch outline whose centre is on the far side is reflected too, so a sketch drawn on either side trims the near half.
+>   6. Fit as now on the folded mesh, with `mirrorPair` off.
+>   7. `MirrorResult`:
+>      - reflect the control points and the trim's 3D points;
+>      - reverse u, so the surface keeps its handedness: control points reversed in u, and outlineUV u → 1 − u with the order reversed, so it stays anticlockwise.
+>   8. Near and far RMS from `SurfaceHeightAt` at each side's selected vertices, after folding.
+> - Tests (`tests\SurfaceFitTests.cpp`):
+>   - Two bumps on either side of a tilted plane, one slightly higher. The fit lies between them, and the mirror surface's points equal the reflected points of the surface (sampled).
+>   - A selection on one side only still gives the pair, with farSamples 0.
+>   - A Symmetry plane parallel to the mirror plane is refused.
+>   - The mirror trim is anticlockwise in UV and lies on the mirror surface.
+>   - Box and Projection perimeters work with the fold.
+>
+> ## Add-on
+> - **`ScanDocument::Surface`:** add `haveMirror`, `mirrorName`, and `mirrorAlibre` (whether it's an Alibre plane or face). `UpdateSurface` refuses a fit with "Pick the mirror plane." when the pair is ticked and no plane has been picked.
+> - **Picking** (`addon\ScanViewCommand.cpp`):
+>   - `PickFeature` accepts planes while `surfacing` with `ClickMode::Scan`, and sets the surface's mirror plane.
+>   - `ReadSectionPlane`'s Alibre plane/face reading becomes a shared `ReadSelectedAlibrePlane(point, normal, name, face)`. Section uses it, and so does a new surfacing branch in `OnSelectionChange` (`ClickMode::Target`).
+>   - It's one pick per press, as in Section. Then `SurfaceViewChanged()` refits.
+>   - `DrawOrient(..., true)` shows the scan's planes while Scan is down, as Section does.
+> - **Drawing** (`DrawSurface`): the mirror plane's outline in yellow, and the mirror surface's grid and trim like the fitted ones.
+> - **Dialog** (`IDD_SURFACE`, `SurfaceDialog.cpp`, IDs from 13157):
+>   - A "Mirrored pair" group below Symmetry, with:
+>     - a "Make a mirrored pair across" check box;
+>     - Alibre Plane and Scan Plane push buttons (check-box style, as in Section);
+>     - the plane's name.
+>   - The rest of the dialog moves down to make room.
+>   - `ToggleClickMode` handles the two new modes. Smooth Area and Brush are released when a plane button goes down.
+>   - The result line adds: "Mirrored across <plane>: n points this side, m folded from the other; they fit within a mm and b mm (RMS)."
+>   - **Create** writes two IGES files, `scan-surface-n.igs` and `scan-surface-n-mirror.igs`, and inserts each through the existing insert code (`InsertFromFile`), refactored into a helper. The status names both surfaces.
+> - **Docs:**
+>   - Help `#surface`: a Mirrored pair section, plus a step in the symmetric-part workflow.
+>   - `docs\SPEC.md` Surface.
+>   - The `CLAUDE.md` current-state line.
+>   - Reinstall.
+>
+> ## Verification
+> 1. Build Release and run `ScanCoreTests.exe`.
+> 2. Install with `deploy\install.ps1`, with Alibre closed.
+> 3. Frank's tests in Alibre:
+>    1. Tick Mirrored pair, push Scan Plane and click Symmetry plane 1. The plane draws yellow, and two green grids appear, one each side.
+>    2. Push Alibre Plane and click the YZ-Plane, or a flat face.
+>    3. Select both panels: the result line shows both sides' counts and RMS. Then select only one: the pair is still made.
+>    4. Create: two design surfaces are inserted, mirror images of each other, and each works with Extrude To Geometry.
+>    5. Try each perimeter (Projection, Rectangle, Box, Selection, Use sketch) with the pair.
+>    6. Tick a Symmetry box whose plane is parallel to the mirror plane, and check the message.
+>    7. Read the help's Mirrored pair section.
+
+*(Frank approved the plan.)*
+
+### 🤖 Claude
+
+> I'm writing the core fold-and-mirror code in `SurfaceFit.cpp` now.
+
+> The core mirrored-pair fit is in, and all 114 tests pass. Next I'm adding the mirror plane picking and drawing to the add-on.
+
+> Picking and drawing are in place. Next is the dialog: a Mirrored pair group, and Create inserting both surfaces.
+
+> Now the dialog template.
+
+> I'm writing the Surface dialog's Mirrored pair code: the plane buttons, the result line, and Create making two surfaces.
+
+> Now the dialog edits.
+
+> The build is clean. Next are the docs: help, spec and CLAUDE.md.

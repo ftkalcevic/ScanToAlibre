@@ -111,6 +111,9 @@ BEGIN_MESSAGE_MAP(CSurfaceDlg, CStepDialog)
     ON_BN_CLICKED(IDC_SURF_SYM_YZ, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_SYM_ZX, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_DETECT, &CSurfaceDlg::OnDetect)
+    ON_BN_CLICKED(IDC_SURF_MIRROR, &CSurfaceDlg::OnOptionsChanged)
+    ON_BN_CLICKED(IDC_SURF_MIRROR_ALIBRE, &CSurfaceDlg::OnPickMirrorAlibre)
+    ON_BN_CLICKED(IDC_SURF_MIRROR_SCAN, &CSurfaceDlg::OnPickMirrorScan)
     ON_BN_CLICKED(IDC_SURF_PROJECTION, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_RECTANGLE, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_BOX, &CSurfaceDlg::OnOptionsChanged)
@@ -146,6 +149,7 @@ BOOL CSurfaceDlg::OnInitDialog()
         CheckDlgButton(IDC_SURF_SYM_XY, o.symmetryXY ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SURF_SYM_YZ, o.symmetryYZ ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SURF_SYM_ZX, o.symmetryZX ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(IDC_SURF_MIRROR, o.mirrorPair ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SURF_PROJECTION, o.perimeter == SurfacePerimeter::Projection ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SURF_RECTANGLE, o.perimeter == SurfacePerimeter::Rectangle ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SURF_BOX, o.perimeter == SurfacePerimeter::Box ? BST_CHECKED : BST_UNCHECKED);
@@ -176,6 +180,7 @@ void CSurfaceDlg::OnDestroy()
     {
         pScan->surfacing = false;
         pScan->clickMode = ScanDocument::ClickMode::None;
+        pScan->chosen = -1;
     }
     RefreshScanViews();
     CStepDialog::OnDestroy();
@@ -184,8 +189,8 @@ void CSurfaceDlg::OnDestroy()
 void CSurfaceDlg::UpdateFromScan()
 {
     ScanDocument* pScan = FindScan(m_sessionId);
-    CString info, selected, result;
-    bool canCreate = false;
+    CString info, selected, result, mirror;
+    bool canCreate = false, pair = false;
     if (pScan == nullptr)
     {
         info = L"This part has no scan. Load one first.";
@@ -197,6 +202,11 @@ void CSurfaceDlg::UpdateFromScan()
                     ScanDisplayName(pScan->sourceName).c_str(), b.low.x, b.high.x, b.low.y, b.high.y, b.low.z,
                     b.high.z);
         selected.Format(L"%zu of %zu triangles selected.", pScan->selection.size(), pScan->mesh.triangles.size());
+        const ScanDocument::Surface& sf = pScan->surface;
+        if (sf.haveMirror)
+            mirror = Widen(sf.mirrorName).c_str() + CString(sf.mirrorAlibre ? L" (Alibre)" : L" (scan plane)");
+        else
+            mirror = L"(no plane yet)";
         const scancore::SurfaceFitResult& r = pScan->surface.result;
         if (pScan->selection.empty())
         {
@@ -225,13 +235,27 @@ void CSurfaceDlg::UpdateFromScan()
                 offset.Format(L" The perimeter is %g mm bigger.", pScan->surface.options.offset);
                 result += offset;
             }
+            if (r.mirrored)
+            {
+                CString pairText;
+                pairText.Format(L" Mirrored across %s: %zu points this side and %zu folded from the other fit to "
+                                L"%.3f and %.3f mm RMS.",
+                                Widen(sf.mirrorName).c_str(), r.nearSamples, r.farSamples, r.nearRms, r.farRms);
+                result += pairText;
+                pair = true;
+            }
             canCreate = true;
         }
     }
     SetDlgItemText(IDC_SURF_INFO, info);
     SetDlgItemText(IDC_SURF_SELECTED, selected);
     SetDlgItemText(IDC_SURF_RESULT, result);
+    SetDlgItemText(IDC_SURF_MIRROR_PLANE, mirror);
+    SetDlgItemText(IDC_SURF_CREATE, pair ? L"Create Surfaces" : L"Create Surface");
     GetDlgItem(IDC_SURF_CREATE)->EnableWindow(canCreate);
+    GetDlgItem(IDC_SURF_MIRROR_ALIBRE)->EnableWindow(pScan != nullptr);
+    GetDlgItem(IDC_SURF_MIRROR_SCAN)->EnableWindow(pScan != nullptr);
+    ShowClickMode();     // a plane picked in the view releases its button
     GetDlgItem(IDC_SURF_SMOOTH)->EnableWindow(pScan != nullptr);
     GetDlgItem(IDC_SURF_BRUSH)->EnableWindow(pScan != nullptr);
     GetDlgItem(IDC_SURF_CLEAR)->EnableWindow(pScan != nullptr && !pScan->selection.empty());
@@ -253,6 +277,32 @@ void CSurfaceDlg::OnPickBrush()
     ToggleClickMode(static_cast<int>(ScanDocument::ClickMode::Brush));
 }
 
+void CSurfaceDlg::OnPickMirrorAlibre()
+{
+    ToggleClickMode(static_cast<int>(ScanDocument::ClickMode::Target));
+}
+
+void CSurfaceDlg::OnPickMirrorScan()
+{
+    ToggleClickMode(static_cast<int>(ScanDocument::ClickMode::Scan));
+}
+
+void CSurfaceDlg::ClearAlibreSelection()
+{
+    if (theApp.m_pRoot == nullptr)
+        return;
+    try
+    {
+        IADSessionPtr session = theApp.m_pRoot->GetSessions()->GetItem(_variant_t(m_sessionId.c_str()));
+        if (session != nullptr)
+            session->Select(theApp.m_pRoot->NewObjectCollector());
+    }
+    catch (const _com_error& error)
+    {
+        Log(L"[surface] clearing Alibre's selection failed: hr=0x%08X", static_cast<unsigned>(error.Error()));
+    }
+}
+
 void CSurfaceDlg::ToggleClickMode(int mode)
 {
     ScanDocument* pScan = FindScan(m_sessionId);
@@ -261,9 +311,20 @@ void CSurfaceDlg::ToggleClickMode(int mode)
     using Mode = ScanDocument::ClickMode;
     const Mode pushed = static_cast<Mode>(mode);
     pScan->clickMode = (pScan->clickMode == pushed) ? Mode::None : pushed;
+    if (pScan->clickMode == Mode::Target)
+        ClearAlibreSelection();     // so clicking the plane still selected is a change
     ShowClickMode();
+    RefreshScanViews();
     switch (pScan->clickMode)
     {
+    case Mode::Target:
+        SetStatus(L"Click one of Alibre's design planes or a flat face of the part to mirror the pair across (show "
+                  L"the planes in the Design Explorer if they're hidden).");
+        break;
+    case Mode::Scan:
+        SetStatus(L"Click one of the scan's planes to mirror the pair across: its box's centre planes, its own XY, YZ "
+                  L"or ZX, or a plane fitted in Orient (such as a symmetry plane).");
+        break;
     case Mode::Smooth:
         SetStatus(L"Click the scan to add the smooth area round the click (it stops where the surface bends by "
                   L"more than the angle). Click a selected area to take it away.");
@@ -284,6 +345,8 @@ void CSurfaceDlg::ShowClickMode()
     const ScanDocument::ClickMode mode = (pScan != nullptr) ? pScan->clickMode : ScanDocument::ClickMode::None;
     CheckDlgButton(IDC_SURF_SMOOTH, mode == ScanDocument::ClickMode::Smooth ? BST_CHECKED : BST_UNCHECKED);
     CheckDlgButton(IDC_SURF_BRUSH, mode == ScanDocument::ClickMode::Brush ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(IDC_SURF_MIRROR_ALIBRE, mode == ScanDocument::ClickMode::Target ? BST_CHECKED : BST_UNCHECKED);
+    CheckDlgButton(IDC_SURF_MIRROR_SCAN, mode == ScanDocument::ClickMode::Scan ? BST_CHECKED : BST_UNCHECKED);
 }
 
 void CSurfaceDlg::ShowSymmetryChoices()
@@ -465,6 +528,7 @@ void CSurfaceDlg::OnOptionsChanged()
     o.symmetryXY = IsDlgButtonChecked(IDC_SURF_SYM_XY) == BST_CHECKED;
     o.symmetryYZ = IsDlgButtonChecked(IDC_SURF_SYM_YZ) == BST_CHECKED;
     o.symmetryZX = IsDlgButtonChecked(IDC_SURF_SYM_ZX) == BST_CHECKED;
+    o.mirrorPair = IsDlgButtonChecked(IDC_SURF_MIRROR) == BST_CHECKED;
     double tolerance = 0.0, smoothing = 0.0, offset = 0.0;
     if (!ReadEdit(this, IDC_SURF_TOLERANCE, tolerance) || !ReadEdit(this, IDC_SURF_SMOOTHING, smoothing) ||
         !ReadEdit(this, IDC_SURF_OFFSET, offset))
@@ -491,12 +555,96 @@ void CSurfaceDlg::OnOptionsChanged()
     const scancore::SurfaceFitOptions& was = pScan->surface.options;
     if (o.base == was.base && o.symmetryXY == was.symmetryXY && o.symmetryYZ == was.symmetryYZ &&
         o.symmetryZX == was.symmetryZX && o.perimeter == was.perimeter && o.tolerance == was.tolerance &&
-        o.smoothing == was.smoothing && o.offset == was.offset)
+        o.smoothing == was.smoothing && o.offset == was.offset && o.mirrorPair == was.mirrorPair)
         return;
     pScan->surface.options = o;
     ShowSymmetryChoices();
-    SetStatus(needSketch && pScan->surface.sketchName.empty() ? L"Choose the sketch from the list." : L"");
+    SetStatus(needSketch && pScan->surface.sketchName.empty() ? L"Choose the sketch from the list."
+              : o.mirrorPair && !pScan->surface.haveMirror
+                  ? L"Push Alibre Plane or Scan Plane, then click the plane to mirror the pair across."
+                  : L"");
     Refit();
+}
+
+namespace
+{
+    // Writes one surface (trimmed when it has an outline) as IGES beside the
+    // log, and inserts it into the part. Returns the new design surface's name,
+    // or an empty string with why in problem.
+    CString InsertSurface(const std::wstring& sessionId, const std::wstring& fileName,
+                          const scancore::BSplineSurface& surface, const std::vector<std::array<double, 2>>& outlineUV,
+                          const std::vector<scancore::Point3>& outline, CString& problem)
+    {
+        const bool trimmed = !outline.empty();
+        const std::wstring path = LogFolderPath() + fileName;
+        scancore::IgesHeader header;
+        for (wchar_t c : fileName)
+            header.fileName += static_cast<char>(c);      // plain ASCII
+        header.timestamp = Timestamp();
+        std::string message;
+        const std::string bytes = trimmed ? scancore::WriteIgesTrimmedSurface(surface, outlineUV, outline, header)
+                                          : scancore::WriteIgesSurface(surface, header);
+        if (!scancore::WriteFileAtomically(path, bytes, message))
+        {
+            Log(L"[surface] %s", Widen(message).c_str());
+            problem = Widen(message).c_str();
+            return CString();
+        }
+        Log(L"[surface] wrote %s (%s, %d x %d control points, %zu outline points)", path.c_str(),
+            trimmed ? L"trimmed" : L"untrimmed", surface.countU, surface.countV, outline.size());
+
+        const CString hint = trimmed ? L" Try Use scan bounding rectangle: trimmed surfaces aren't proven yet." : L"";
+        const auto start = std::chrono::steady_clock::now();
+        try
+        {
+            IADSessionPtr session = theApp.m_pRoot->GetSessions()->GetItem(_variant_t(sessionId.c_str()));
+            IADPartSessionPtr part = session;
+            if (part == nullptr)
+            {
+                problem = L"Surfaces can only be inserted into a part.";
+                return CString();
+            }
+            IADDesignSurfacesPtr surfaces = part->GetDesignSurfaces();
+            const long before = surfaces->GetCount();
+            IObjectCollectorPtr inserted = surfaces->InsertFromFile(
+                _bstr_t(path.c_str()), ADFaceProcessingType_AD_STITCH_ADJOINING_FACES, VARIANT_TRUE /* heal */,
+                VARIANT_FALSE /* make tolerant */, ADUnits_AD_MILLIMETERS);
+            const long returned = (inserted != nullptr) ? inserted->GetCount() : -1;
+            const long after = part->GetDesignSurfaces()->GetCount();
+            const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+
+            CString surfaceName;
+            long faces = 0, edges = 0;
+            if (after > before)
+            {
+                IADDesignSurfacePtr designSurface = part->GetDesignSurfaces()->GetItem(_variant_t(after - 1));
+                if (designSurface != nullptr)
+                {
+                    surfaceName = static_cast<LPCWSTR>(designSurface->GetName());
+                    faces = designSurface->GetFaces()->GetCount();
+                    edges = designSurface->GetEdges()->GetCount();
+                }
+            }
+            Log(L"[surface] InsertFromFile returned %ld objects; design surfaces %ld to %ld; %s: %ld faces, %ld "
+                L"edges; %.2f s",
+                returned, before, after, surfaceName.IsEmpty() ? L"(none)" : static_cast<LPCWSTR>(surfaceName), faces,
+                edges, seconds);
+            if (after > before && faces > 0 && !surfaceName.IsEmpty())
+                return surfaceName;
+            problem.Format(L"Alibre didn't make a surface from %s.%s", fileName.c_str(), static_cast<LPCWSTR>(hint));
+            return CString();
+        }
+        catch (const _com_error& error)
+        {
+            const _bstr_t description = error.Description();
+            Log(L"[surface] InsertFromFile failed: hr=0x%08X %s", static_cast<unsigned>(error.Error()),
+                description.length() > 0 ? static_cast<LPCWSTR>(description) : L"");
+            problem.Format(L"Inserting the surface failed (hr=0x%08X) %s%s", static_cast<unsigned>(error.Error()),
+                           description.length() > 0 ? static_cast<LPCWSTR>(description) : L"",
+                           static_cast<LPCWSTR>(hint));
+            return CString();
+        }
+    }
 }
 
 void CSurfaceDlg::OnCreate()
@@ -508,90 +656,44 @@ void CSurfaceDlg::OnCreate()
     const scancore::SurfaceFitResult& r = pScan->surface.result;
     const bool trimmed = !r.outline.empty();
     const auto start = std::chrono::steady_clock::now();
-
-    // Write the file beside the log.
     const int number = ++pScan->surface.surfaces;
     wchar_t name[64];
     swprintf_s(name, L"scan-surface-%d.igs", number);
-    const std::wstring path = LogFolderPath() + name;
-    scancore::IgesHeader header;
-    for (const wchar_t* c = name; *c != L'\0'; ++c)
-        header.fileName += static_cast<char>(*c);      // plain ASCII
-    header.timestamp = Timestamp();
-    std::string message;
-    const std::string bytes = trimmed ? scancore::WriteIgesTrimmedSurface(r.surface, r.outlineUV, r.outline, header)
-                                      : scancore::WriteIgesSurface(r.surface, header);
-    if (!scancore::WriteFileAtomically(path, bytes, message))
-    {
-        Log(L"[surface] %s", Widen(message).c_str());
-        SetStatus(Widen(message).c_str());
-        MessageBeep(MB_ICONWARNING);
-        return;
-    }
-    Log(L"[surface] wrote %s (%s, %d x %d control points, %zu outline points)", path.c_str(),
-        trimmed ? L"trimmed" : L"untrimmed", r.surface.countU, r.surface.countV, r.outline.size());
 
-    SetStatus(L"Inserting the surface...");
+    SetStatus(r.mirrored ? L"Inserting the surfaces..." : L"Inserting the surface...");
     CWaitCursor wait;
-    try
+    CString problem;
+    const CString first = InsertSurface(m_sessionId, name, r.surface, r.outlineUV, r.outline, problem);
+    CString second;
+    if (!first.IsEmpty() && r.mirrored)
     {
-        IADSessionPtr session = theApp.m_pRoot->GetSessions()->GetItem(_variant_t(m_sessionId.c_str()));
-        IADPartSessionPtr part = session;
-        if (part == nullptr)
-        {
-            SetStatus(L"Surfaces can only be inserted into a part.");
-            return;
-        }
-        IADDesignSurfacesPtr surfaces = part->GetDesignSurfaces();
-        const long before = surfaces->GetCount();
-        IObjectCollectorPtr inserted = surfaces->InsertFromFile(
-            _bstr_t(path.c_str()), ADFaceProcessingType_AD_STITCH_ADJOINING_FACES, VARIANT_TRUE /* heal */,
-            VARIANT_FALSE /* make tolerant */, ADUnits_AD_MILLIMETERS);
-        const long returned = (inserted != nullptr) ? inserted->GetCount() : -1;
-        const long after = part->GetDesignSurfaces()->GetCount();
-        const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-
-        CString surfaceName = L"(none)";
-        long faces = 0, edges = 0;
-        if (after > before)
-        {
-            IADDesignSurfacePtr designSurface = part->GetDesignSurfaces()->GetItem(_variant_t(after - 1));
-            if (designSurface != nullptr)
-            {
-                surfaceName = static_cast<LPCWSTR>(designSurface->GetName());
-                faces = designSurface->GetFaces()->GetCount();
-                edges = designSurface->GetEdges()->GetCount();
-            }
-        }
-        Log(L"[surface] InsertFromFile returned %ld objects; design surfaces %ld to %ld; %s: %ld faces, %ld edges; "
-            L"%.2f s",
-            returned, before, after, static_cast<LPCWSTR>(surfaceName), faces, edges, seconds);
-
-        CString status;
-        if (after > before && faces > 0)
-            status.Format(L"%s inserted (%ld face, %ld edges)%s in %.1f s. Use it with Alibre's Extrude To "
-                          L"Geometry.",
-                          static_cast<LPCWSTR>(surfaceName), faces, edges,
-                          trimmed ? L", trimmed to the outline" : L"", seconds);
-        else
-            status.Format(L"Alibre didn't make a surface from %s.%s", name,
-                          trimmed ? L" Try Use scan bounding rectangle: trimmed surfaces aren't proven yet." : L"");
-        SetStatus(status);
-        if (!(after > before && faces > 0))
-            MessageBeep(MB_ICONWARNING);
+        swprintf_s(name, L"scan-surface-%d-mirror.igs", number);
+        second = InsertSurface(m_sessionId, name, r.mirrorSurface, r.mirrorOutlineUV, r.mirrorOutline, problem);
     }
-    catch (const _com_error& error)
+    const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+
+    CString status;
+    if (first.IsEmpty() || (r.mirrored && second.IsEmpty()))
     {
-        const _bstr_t description = error.Description();
-        Log(L"[surface] InsertFromFile failed: hr=0x%08X %s", static_cast<unsigned>(error.Error()),
-            description.length() > 0 ? static_cast<LPCWSTR>(description) : L"");
-        CString status;
-        status.Format(L"Inserting the surface failed (hr=0x%08X) %s%s", static_cast<unsigned>(error.Error()),
-                      description.length() > 0 ? static_cast<LPCWSTR>(description) : L"",
-                      trimmed ? L" Try Use scan bounding rectangle: trimmed surfaces aren't proven yet." : L"");
-        SetStatus(status);
+        if (!first.IsEmpty())
+            status.Format(L"%s inserted, but its mirror image wasn't: %s", static_cast<LPCWSTR>(first),
+                          static_cast<LPCWSTR>(problem));
+        else
+            status = problem;
         MessageBeep(MB_ICONWARNING);
     }
+    else if (r.mirrored)
+    {
+        status.Format(L"%s and its mirror image %s inserted%s in %.1f s. Use them with Alibre's Extrude To Geometry.",
+                      static_cast<LPCWSTR>(first), static_cast<LPCWSTR>(second),
+                      trimmed ? L", trimmed to the outline" : L"", seconds);
+    }
+    else
+    {
+        status.Format(L"%s inserted%s in %.1f s. Use it with Alibre's Extrude To Geometry.",
+                      static_cast<LPCWSTR>(first), trimmed ? L", trimmed to the outline" : L"", seconds);
+    }
+    SetStatus(status);
     RefreshScanViews();
 }
 

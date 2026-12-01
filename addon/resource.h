@@ -114,6 +114,10 @@
 #define IDC_SURF_SKETCH_USE             13154
 #define IDC_SURF_SKETCH                 13155
 #define IDC_SURF_BASE_SKETCH            13156
+#define IDC_SURF_MIRROR                 13157
+#define IDC_SURF_MIRROR_ALIBRE          13158
+#define IDC_SURF_MIRROR_SCAN            13159
+#define IDC_SURF_MIRROR_PLANE           13160
 #define IDC_SEC_SYMMETRIC               13131
 #define IDC_SEC_CREATE_RAW              13132
 #define IDC_SEC_CREATE_FITTED           13133
@@ -142,9 +146,9 @@
 //
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        13157
+#define _APS_NEXT_RESOURCE_VALUE        13161
 #define _APS_NEXT_COMMAND_VALUE         32771
-#define _APS_NEXT_CONTROL_VALUE         13157
-#define _APS_NEXT_SYMED_VALUE           13157
+#define _APS_NEXT_CONTROL_VALUE         13161
+#define _APS_NEXT_SYMED_VALUE           13161
 #endif
 #endif

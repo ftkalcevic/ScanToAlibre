@@ -166,6 +166,12 @@ struct ScanDocument
         // empty when it was read into options).
         std::wstring sketchName;
         std::string sketchProblem;
+        // Mirrored pair: the mirror plane's name (UTF-8), and whether it's an
+        // Alibre plane or face rather than one of the scan's. Its point and
+        // normal are options.mirrorPoint and mirrorNormal.
+        bool haveMirror = false;
+        std::string mirrorName;
+        bool mirrorAlibre = false;
     };
     bool surfacing = false;
     Surface surface;

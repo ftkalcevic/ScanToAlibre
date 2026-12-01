@@ -477,6 +477,162 @@ TEST_CASE("a sketch's outline is projected along another base plane's normal, an
     CHECK_FALSE(FitScanSurface(grid, disc, options).ok);
 }
 
+namespace
+{
+    // Two bumps either side of x = 0, the right one a little higher.
+    Mesh TwoBumps()
+    {
+        return HeightMesh(-60, 60, 0, 40, 120, 40, [](double x, double y) {
+            const double top = (x > 0.0) ? 5.2 : 5.0;
+            const double r2 = (std::fabs(x) - 30.0) * (std::fabs(x) - 30.0) + (y - 20.0) * (y - 20.0);
+            return top * std::exp(-r2 / 150.0);
+        });
+    }
+
+    // The triangles whose middles have |x| over 10, or x over 10 only.
+    std::vector<int> Sides(const Mesh& mesh, bool both)
+    {
+        std::vector<int> chosen;
+        for (size_t t = 0; t < mesh.triangles.size(); ++t)
+        {
+            const auto& tri = mesh.triangles[t];
+            const double x = (mesh.vertices[tri[0]].x + mesh.vertices[tri[1]].x + mesh.vertices[tri[2]].x) / 3.0;
+            if (x > 10.0 || (both && x < -10.0))
+                chosen.push_back(static_cast<int>(t));
+        }
+        return chosen;
+    }
+
+    double LoopArea(const std::vector<std::array<double, 2>>& loop)
+    {
+        double sum = 0.0;
+        for (size_t i = 0; i < loop.size(); ++i)
+        {
+            const auto& a = loop[i];
+            const auto& b = loop[(i + 1) % loop.size()];
+            sum += a[0] * b[1] - b[0] * a[1];
+        }
+        return 0.5 * sum;
+    }
+
+    // The mirror surface is the surface reflected, u reversed, and so is its trim.
+    void CheckMirrorImage(const SurfaceFitResult& r, const Point3& point, const Point3& normal)
+    {
+        const Point3 n = Normalised(normal);
+        for (double u : { 0.0, 0.2, 0.5, 0.9 })
+            for (double v : { 0.1, 0.5, 1.0 })
+            {
+                const Point3 a = ReflectPoint(Evaluate(r.surface, u, v), point, n);
+                const Point3 b = Evaluate(r.mirrorSurface, 1.0 - u, v);
+                CHECK(Length(a - b) < 1e-9);
+            }
+        REQUIRE(r.mirrorOutline.size() == r.outline.size());
+        if (r.outline.empty())
+            return;
+        CHECK(LoopArea(r.mirrorOutlineUV) > 0.0);
+        const size_t count = r.outline.size();
+        for (size_t i = 0; i < count; ++i)
+            CHECK(Length(ReflectPoint(r.outline[i], point, n) - r.mirrorOutline[count - 1 - i]) < 1e-9);
+    }
+}
+
+TEST_CASE("a mirrored pair is fitted to both sides, and the second surface is the first's mirror image")
+{
+    const Mesh mesh = TwoBumps();
+    SurfaceFitOptions options;
+    options.base = SurfaceBase::XY;
+    options.perimeter = SurfacePerimeter::Selection;
+    options.mirrorPair = true;
+    options.mirrorPoint = { 0, 0, 0 };
+    options.mirrorNormal = { 2, 0, 0 };
+    const SurfaceFitResult r = FitScanSurface(mesh, Sides(mesh, true), options);
+    REQUIRE(r.ok);
+    CHECK(r.mirrored);
+    CHECK(r.nearSamples > 100);
+    CHECK(r.farSamples > 100);
+    // Halfway between the two bumps' tops, on the right side.
+    const Point3 d = Point3{ 30, 20, 0 } - r.frame.origin;
+    const double top = SurfaceHeightAt(r, Dot(d, r.frame.u), Dot(d, r.frame.v)) + r.frame.origin.z;
+    CHECK(top == doctest::Approx(5.1).epsilon(0.01));
+    CHECK(r.nearRms == doctest::Approx(0.1).epsilon(0.25));
+    CHECK(r.farRms == doctest::Approx(0.1).epsilon(0.25));
+    // The surface is all on one side, its mirror on the other.
+    for (const Point3& p : r.surface.points)
+        CHECK(p.x > 0.0);
+    for (const Point3& p : r.mirrorSurface.points)
+        CHECK(p.x < 0.0);
+    std::string message;
+    CHECK(ValidateSurface(r.mirrorSurface, message));
+    CheckMirrorImage(r, options.mirrorPoint, options.mirrorNormal);
+}
+
+TEST_CASE("a mirrored pair from one side only, and across a tilted plane")
+{
+    const Mesh mesh = TwoBumps();
+    SurfaceFitOptions options;
+    options.base = SurfaceBase::XY;
+    options.perimeter = SurfacePerimeter::Rectangle;
+    options.mirrorPair = true;
+    options.mirrorPoint = { 0, 0, 0 };
+    options.mirrorNormal = { -1, 0, 0 };
+    SurfaceFitResult r = FitScanSurface(mesh, Sides(mesh, false), options);
+    REQUIRE(r.ok);
+    CHECK(r.farSamples == 0);
+    CHECK(r.outline.empty());
+    CheckMirrorImage(r, options.mirrorPoint, options.mirrorNormal);
+
+    options.base = SurfaceBase::Auto;
+    options.perimeter = SurfacePerimeter::Selection;
+    options.mirrorPoint = { 0, 0, 1 };
+    options.mirrorNormal = { 1, 0.1, 0.2 };
+    r = FitScanSurface(mesh, Sides(mesh, true), options);
+    REQUIRE(r.ok);
+    CheckMirrorImage(r, options.mirrorPoint, options.mirrorNormal);
+}
+
+TEST_CASE("a mirrored pair refuses a parallel symmetry plane, and folds the box and the projection")
+{
+    const Mesh mesh = TwoBumps();
+    SurfaceFitOptions options;
+    options.base = SurfaceBase::XY;
+    options.mirrorPair = true;
+    options.mirrorPoint = { 0, 0, 0 };
+    options.mirrorNormal = { 1, 0, 0 };
+    options.symmetryYZ = true;
+    options.perimeter = SurfacePerimeter::Rectangle;
+    SurfaceFitResult r = FitScanSurface(mesh, Sides(mesh, true), options);
+    CHECK_FALSE(r.ok);
+    CHECK(r.message.find("parallel") != std::string::npos);
+
+    options.symmetryYZ = false;
+    options.mirrorNormal = {};
+    r = FitScanSurface(mesh, Sides(mesh, true), options);
+    CHECK_FALSE(r.ok);
+    CHECK(r.message == "Pick the mirror plane.");
+
+    // Box: the near half of the box, reaching the plane.
+    options.mirrorNormal = { 1, 0, 0 };
+    options.perimeter = SurfacePerimeter::Box;
+    options.boxCorners = { { -60, 0, 0 }, { 60, 0, 0 }, { -60, 40, 0 }, { 60, 40, 0 },
+                           { -60, 0, 6 }, { 60, 0, 6 }, { -60, 40, 6 }, { 60, 40, 6 } };
+    r = FitScanSurface(mesh, Sides(mesh, true), options);
+    REQUIRE(r.ok);
+    const double x0 = r.frame.origin.x + r.s0 * r.frame.u.x, x1 = r.frame.origin.x + r.s1 * r.frame.u.x;
+    CHECK(std::min(x0, x1) == doctest::Approx(0.0).epsilon(0.05).scale(60.0));
+    CHECK(std::min(x0, x1) < 0.0);
+    CHECK(std::max(x0, x1) > 60.0);
+    CHECK(std::max(x0, x1) < 63.0);
+
+    // Projection: the whole scan folded, so its outline is on the near side.
+    options.perimeter = SurfacePerimeter::Projection;
+    r = FitScanSurface(mesh, Sides(mesh, true), options);
+    REQUIRE(r.ok);
+    REQUIRE(r.outline.size() >= 3);
+    for (const Point3& p : r.outline)
+        CHECK(p.x > -2.0);
+    CheckMirrorImage(r, options.mirrorPoint, options.mirrorNormal);
+}
+
 TEST_CASE("Smooth Area stops at a box's edge, and Brush takes a disc")
 {
     // A box with each face split into a 4 x 4 grid of squares.

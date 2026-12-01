@@ -142,6 +142,9 @@ its own section of this page.</p>
       Symmetric constraints about it.</li>
   <li>In <b>Surface</b>, push <b>Detect</b> to tick the world planes the scan is symmetric about, so the
       surface is mirrored exactly.</li>
+  <li>For two separate surfaces that are mirror images, such as a left and a right panel, select both in
+      <b>Surface</b>, tick <b>Make a mirrored pair across</b> and pick the symmetry plane: both sides shape the
+      one fit, and Create Surfaces inserts it and its mirror image.</li>
 </ol>
 
 <h3 id="wf-organic">An organic shape</h3>
@@ -495,6 +498,27 @@ yellow. It's fitted again whenever the selection or a choice changes.</p>
       first.</dd>
   <dt>Scores</dt><dd>Detect's score for each plane, such as "YZ: 94%".</dd>
 </dl>
+<h3>Mirrored pair</h3>
+<p>Makes two surfaces that are exact mirror images across a plane, such as a left and a right panel, with
+both sides of the scan shaping them. The selection's points on the far side of the plane are folded across
+it onto the near side (the side with more of the selection), one surface is fitted to them all, and its
+mirror image is the second. Unlike Symmetry, which makes one surface spanning its plane, the two surfaces are
+separate. Select both sides, or just one: either way you get the pair.</p>
+<dl>
+  <dt>Make a mirrored pair across</dt><dd>Turns it on. The fitted surface and its mirror image are both
+      drawn green, and the plane yellow.</dd>
+  <dt>Alibre Plane</dt><dd>Push, then click an Alibre design plane or a flat face of the part to mirror
+      across.</dd>
+  <dt>Scan Plane</dt><dd>Push, then click one of the scan's planes: its box's centre planes, its own XY, YZ or
+      ZX, or one fitted in Orient, such as a symmetry plane from Find Symmetry or a Mid Plane.</dd>
+  <dt>Plane</dt><dd>The chosen plane. The result line says how many points came from each side and how
+      closely each side fits (RMS): a large difference means the two sides of the scan aren't alike.</dd>
+</dl>
+<p>The perimeter is worked out on the folded scan: Use scan projection and Use selection fold the scan's
+outline too, and Use scan bounding box takes the near half of the box. A sketch drawn on the far side is
+folded to the near side. A Symmetry box whose plane is parallel to the mirror plane is refused; the others
+make each surface of the pair symmetric in itself. <b>Create Surfaces</b> inserts both, as
+scan-surface-n.igs and scan-surface-n-mirror.igs.</p>
 <h3>Surface perimeter</h3>
 <dl>
   <dt>Use scan projection</dt><dd>Trims the surface to the whole scan's outline seen along the base plane's

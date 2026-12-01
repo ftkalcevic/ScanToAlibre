@@ -15,6 +15,7 @@
 
 #include <string>
 
+#include "BSplineSurface.h"
 #include "ViewProjection.h"
 
 struct ScanDocument;
@@ -74,8 +75,15 @@ private:
     void DrawSeries(IADAddOnCanvasDisplay* pCanvas, ScanDocument& scan);
     // Surface: the selection, the fitted surface as a grid of lines, and its outline.
     void DrawSurface(IADAddOnCanvasDisplay* pCanvas, ScanDocument& scan);
-    // Section: Alibre's selected design plane or flat face becomes the plane.
+    // One fitted surface's grid and outline (or its edges when untrimmed).
+    void DrawFittedSurface(IADAddOnCanvasDisplay* pCanvas, const scancore::BSplineSurface& surface,
+                           const std::vector<scancore::Point3>& outline, double unit);
+    // Section: Alibre's selected design plane or flat face becomes the plane;
+    // Surface: the mirror plane.
     void ReadSectionPlane(ScanDocument& scan);
+    // Surface: sets the mirrored pair's plane, refits and tells the dialog.
+    void SetMirrorPlane(ScanDocument& scan, const scancore::Point3& point, const scancore::Point3& normal, const std::string& name,
+                        bool alibre);
     void ProbeScreenToWorld(long x, long y);
 
     std::wstring m_sessionId;
