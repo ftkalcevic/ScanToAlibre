@@ -111,6 +111,9 @@
 #define IDC_CMP_INFO                    13128
 #define IDC_SURF_DETECT                 13129
 #define IDC_SURF_SYMMETRY_SCORE         13130
+#define IDC_SURF_SKETCH_USE             13154
+#define IDC_SURF_SKETCH                 13155
+#define IDC_SURF_BASE_SKETCH            13156
 #define IDC_SEC_SYMMETRIC               13131
 #define IDC_SEC_CREATE_RAW              13132
 #define IDC_SEC_CREATE_FITTED           13133
@@ -139,9 +142,9 @@
 //
 #ifdef APSTUDIO_INVOKED
 #ifndef APSTUDIO_READONLY_SYMBOLS
-#define _APS_NEXT_RESOURCE_VALUE        13154
+#define _APS_NEXT_RESOURCE_VALUE        13157
 #define _APS_NEXT_COMMAND_VALUE         32771
-#define _APS_NEXT_CONTROL_VALUE         13154
-#define _APS_NEXT_SYMED_VALUE           13154
+#define _APS_NEXT_CONTROL_VALUE         13157
+#define _APS_NEXT_SYMED_VALUE           13157
 #endif
 #endif

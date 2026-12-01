@@ -335,6 +335,148 @@ TEST_CASE("Projection trims to the whole scan's outline, though only the selecti
     CHECK(result.samples < 2000);
 }
 
+TEST_CASE("a sketch's outline trims the surface, on the sketch's own plane")
+{
+    // A shallow bowl, with a disc of radius 10 in its middle selected.
+    const Mesh grid = HeightMesh(-25, 25, -25, 25, 100, 100, [](double x, double y) { return 0.002 * (x * x + y * y); });
+    std::vector<int> disc;
+    for (size_t t = 0; t < grid.triangles.size(); ++t)
+    {
+        const auto& tri = grid.triangles[t];
+        const Point3 middle = (grid.vertices[tri[0]] + grid.vertices[tri[1]] + grid.vertices[tri[2]]) / 3.0;
+        if (middle.x * middle.x + middle.y * middle.y < 10.0 * 10.0)
+            disc.push_back(static_cast<int>(t));
+    }
+
+    // A sketch on a plane 10 below, tilted 20 degrees about X, its origin off
+    // to one side: a 36 x 30 rectangle, clockwise, reaching past the selection.
+    const double angle = 20.0 * 3.14159265358979 / 180.0;
+    SurfaceFitOptions options;
+    options.base = SurfaceBase::Sketch;     // the sketch's own plane (Perimeter)
+    options.offset = 5.0;                   // ignored too
+    options.perimeter = SurfacePerimeter::Sketch;
+    SurfaceFrame& k = options.sketchFrame;
+    k.origin = { 3, -2, -10 };
+    k.u = { 1, 0, 0 };
+    k.v = { 0, std::cos(angle), std::sin(angle) };
+    k.n = Cross(k.u, k.v);
+    options.sketchOutline = { { -21, -17 }, { -21, 13 }, { 15, 13 }, { 15, -17 } };
+
+    const SurfaceFitResult result = FitScanSurface(grid, disc, options);
+    REQUIRE(result.ok);
+    CHECK(std::fabs(std::fabs(Dot(result.frame.n, k.n)) - 1.0) < 1e-9);
+    REQUIRE(result.outline.size() == 4);
+
+    // Each outline point is a sketch corner moved along the sketch's normal.
+    for (const auto& c : options.sketchOutline)
+    {
+        const Point3 corner = k.origin + k.u * c[0] + k.v * c[1];
+        double nearest = 1e300;
+        for (const Point3& p : result.outline)
+        {
+            const Point3 d = p - corner;
+            nearest = std::min(nearest, Length(d - k.n * Dot(d, k.n)));
+        }
+        CHECK(nearest < 1e-6);
+    }
+    // The outline runs anticlockwise about the frame's normal.
+    double area = 0.0;
+    for (size_t i = 0; i < result.outlineUV.size(); ++i)
+    {
+        const auto& a = result.outlineUV[i];
+        const auto& b = result.outlineUV[(i + 1) % result.outlineUV.size()];
+        area += a[0] * b[1] - b[0] * a[1];
+    }
+    CHECK(area > 0.0);
+    // No offset: the domain is the sketch's (with 2%), past the selection's.
+    CHECK(result.s1 - result.s0 == doctest::Approx(36.0 * 1.04).epsilon(0.01));
+    // The surface near the bowl at the selection's middle.
+    CHECK(std::fabs(Dot(Evaluate(result.surface, 0.5, 0.5) - result.frame.origin, result.frame.n)) < 50.0);
+
+    // YZ symmetry is square to this sketch; tilted about Y instead, it isn't.
+    options.symmetryYZ = true;
+    CHECK(FitScanSurface(grid, disc, options).ok);
+    k.u = { std::cos(angle), 0, -std::sin(angle) };
+    k.v = { 0, 1, 0 };
+    k.n = Cross(k.u, k.v);
+    const SurfaceFitResult refused = FitScanSurface(grid, disc, options);
+    CHECK_FALSE(refused.ok);
+    CHECK(refused.message.find("square to the sketch") != std::string::npos);
+
+    // No outline.
+    options.symmetryYZ = false;
+    options.sketchOutline.clear();
+    CHECK_FALSE(FitScanSurface(grid, disc, options).ok);
+}
+
+TEST_CASE("a sketch's outline is projected along another base plane's normal, and its plane serves any perimeter")
+{
+    const Mesh grid = HeightMesh(-25, 25, -25, 25, 100, 100, [](double x, double y) { return 0.002 * (x * x + y * y); });
+    std::vector<int> disc;
+    for (size_t t = 0; t < grid.triangles.size(); ++t)
+    {
+        const auto& tri = grid.triangles[t];
+        const Point3 middle = (grid.vertices[tri[0]] + grid.vertices[tri[1]] + grid.vertices[tri[2]]) / 3.0;
+        if (middle.x * middle.x + middle.y * middle.y < 10.0 * 10.0)
+            disc.push_back(static_cast<int>(t));
+    }
+    const double angle = 20.0 * 3.14159265358979 / 180.0;
+    SurfaceFitOptions options;
+    SurfaceFrame& k = options.sketchFrame;
+    k.origin = { 3, -2, -10 };
+    k.u = { 1, 0, 0 };
+    k.v = { 0, std::cos(angle), std::sin(angle) };
+    k.n = Cross(k.u, k.v);
+    options.sketchOutline = { { -21, -17 }, { -21, 13 }, { 15, 13 }, { 15, -17 } };
+
+    // Use sketch on XY: the trim is the sketch seen from above.
+    options.base = SurfaceBase::XY;
+    options.perimeter = SurfacePerimeter::Sketch;
+    const SurfaceFitResult above = FitScanSurface(grid, disc, options);
+    REQUIRE(above.ok);
+    CHECK(std::fabs(above.frame.n.z - 1.0) < 1e-12);
+    REQUIRE(above.outline.size() == 4);
+    for (const auto& c : options.sketchOutline)
+    {
+        const Point3 corner = k.origin + k.u * c[0] + k.v * c[1];
+        double nearest = 1e300;
+        for (const Point3& p : above.outline)
+            nearest = std::min(nearest, std::hypot(p.x - corner.x, p.y - corner.y));
+        CHECK(nearest < 1e-6);
+    }
+
+    // The sketch's plane as the base for the Box perimeter: no outline needed, the offset applies.
+    options.base = SurfaceBase::Sketch;
+    options.perimeter = SurfacePerimeter::Box;
+    options.sketchOutline.clear();
+    for (int i = 0; i < 8; ++i)
+        options.boxCorners.push_back({ (i & 1) ? 20.0 : -20.0, (i & 2) ? 20.0 : -20.0, (i & 4) ? 5.0 : -5.0 });
+    const SurfaceFitResult box = FitScanSurface(grid, disc, options);
+    options.offset = 3.0;
+    const SurfaceFitResult grown = FitScanSurface(grid, disc, options);
+    REQUIRE(box.ok);
+    REQUIRE(grown.ok);
+    CHECK(std::fabs(Dot(box.frame.n, k.n) - 1.0) < 1e-9);
+    CHECK(box.outline.empty());
+    CHECK(grown.s1 - grown.s0 == doctest::Approx(box.s1 - box.s0 + 6.0));
+
+    // A sketch standing upright is edge-on to XY.
+    options.base = SurfaceBase::XY;
+    options.perimeter = SurfacePerimeter::Sketch;
+    options.sketchOutline = { { -10, -10 }, { 10, -10 }, { 10, 10 }, { -10, 10 } };
+    k.v = { 0, 0, 1 };
+    k.n = Cross(k.u, k.v);
+    const SurfaceFitResult edgeOn = FitScanSurface(grid, disc, options);
+    CHECK_FALSE(edgeOn.ok);
+    CHECK(edgeOn.message.find("edge-on") != std::string::npos);
+
+    // The Perimeter base with no sketch.
+    options.base = SurfaceBase::Sketch;
+    options.perimeter = SurfacePerimeter::Selection;
+    options.sketchFrame = SurfaceFrame();
+    CHECK_FALSE(FitScanSurface(grid, disc, options).ok);
+}
+
 TEST_CASE("Smooth Area stops at a box's edge, and Brush takes a disc")
 {
     // A box with each face split into a 4 x 4 grid of squares.

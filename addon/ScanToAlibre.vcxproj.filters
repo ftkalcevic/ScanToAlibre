@@ -27,6 +27,7 @@
     <ClCompile Include="SectionDialog.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="SectionSeriesDialog.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="SurfaceDialog.cpp"><Filter>Source Files</Filter></ClCompile>
+    <ClCompile Include="SketchReader.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="SketchWriter.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="RefineDialog.cpp"><Filter>Source Files</Filter></ClCompile>
     <ClCompile Include="StepDialog.cpp"><Filter>Source Files</Filter></ClCompile>
@@ -50,6 +51,7 @@
     <ClInclude Include="SectionDialog.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="SectionSeriesDialog.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="SurfaceDialog.h"><Filter>Header Files</Filter></ClInclude>
+    <ClInclude Include="SketchReader.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="SketchWriter.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="RefineDialog.h"><Filter>Header Files</Filter></ClInclude>
     <ClInclude Include="StepDialog.h"><Filter>Header Files</Filter></ClInclude>

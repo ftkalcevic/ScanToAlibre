@@ -79,6 +79,7 @@
     <ClCompile Include="ScanCoreTests.cpp" />
     <ClCompile Include="ScanFileTests.cpp" />
     <ClCompile Include="SilhouetteTests.cpp" />
+    <ClCompile Include="SketchPerimeterTests.cpp" />
     <ClCompile Include="SurfaceTests.cpp" />
     <ClCompile Include="SymmetryTests.cpp" />
     <ClCompile Include="SurfaceFitTests.cpp" />

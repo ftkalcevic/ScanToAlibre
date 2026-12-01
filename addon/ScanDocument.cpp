@@ -284,6 +284,14 @@ void ScanDocument::UpdateSurface()
         surface.result = scancore::SurfaceFitResult();
         return;
     }
+    if ((surface.options.perimeter == scancore::SurfacePerimeter::Sketch ||
+         surface.options.base == scancore::SurfaceBase::Sketch) &&
+        !surface.sketchProblem.empty())
+    {
+        surface.result = scancore::SurfaceFitResult();
+        surface.result.message = surface.sketchProblem;
+        return;
+    }
     // The box round the scan, for the Box perimeter.
     const auto corners = box.Corners();
     surface.options.boxCorners.assign(corners.begin(), corners.end());

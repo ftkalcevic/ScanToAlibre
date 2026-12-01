@@ -482,6 +482,9 @@ yellow. It's fitted again whenever the selection or a choice changes.</p>
   <dt>Auto</dt><dd>The plane fitted to the selection (default), turned square to any ticked symmetry
       planes.</dd>
   <dt>XY, YZ, ZX</dt><dd>That world plane.</dd>
+  <dt>Perimeter</dt><dd>The plane of the sketch chosen in the list under Surface perimeter, with any
+      perimeter: Use scan bounding box on the sketch's plane, for example, or Use sketch's own outline.
+      Symmetry planes must be square to it.</dd>
 </dl>
 <h3>Symmetry</h3>
 <dl>
@@ -500,8 +503,16 @@ yellow. It's fitted again whenever the selection or a choice changes.</p>
   <dt>Use scan bounding box</dt><dd>An untrimmed rectangle round Orient's fitted box seen along the normal,
       plus 2%.</dd>
   <dt>Use selection</dt><dd>Trims the surface to the selection's outline (default).</dd>
+  <dt>Use sketch</dt><dd>Trims the surface to a sketch you've drawn in the part, chosen from the list beside
+      it. Choosing a sketch, or picking Use sketch, also sets the base plane to Perimeter (the sketch's own
+      plane), which you can then change. The sketch is projected onto the surface along the base plane's
+      normal, so with XY it's the sketch seen from above; a sketch edge-on to the base plane is refused. The
+      surface reaches over the whole sketch, carrying on smoothly past the selection. Offset is greyed. Its
+      lines, arcs, circles and splines must join end to end (within 0.01 mm) into a closed outline; with more
+      than one, the largest is used. Construction figures and points are left out. The sketch is read again at
+      every fit, so after editing it, touch any option to fit again.</dd>
   <dt>Offset</dt><dd>Makes the perimeter bigger every way by this much (mm, default 0). The surface carries
-      on smoothly past the scan.</dd>
+      on smoothly past the scan. Not used with Use sketch.</dd>
 </dl>
 <h3>Fit</h3>
 <dl>

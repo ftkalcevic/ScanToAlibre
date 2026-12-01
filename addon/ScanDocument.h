@@ -162,6 +162,10 @@ struct ScanDocument
         scancore::SurfaceFitOptions options;
         scancore::SurfaceFitResult result;      // ok false when there's nothing fitted
         int surfaces = 0;                       // made so far, for file names
+        // Use sketch: the sketch's name, and why it couldn't be used (UTF-8,
+        // empty when it was read into options).
+        std::wstring sketchName;
+        std::string sketchProblem;
     };
     bool surfacing = false;
     Surface surface;

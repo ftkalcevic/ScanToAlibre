@@ -466,7 +466,26 @@ namespace scancore
         middle = middle / area;
 
         Point3 n;
-        if (options.base == SurfaceBase::Auto)
+        const bool sketch = options.base == SurfaceBase::Sketch;
+        if (sketch)
+        {
+            n = Normalised(options.sketchFrame.n);
+            if (Length(n) < 0.5)
+            {
+                message = "Choose a sketch for the Perimeter base plane.";
+                return false;
+            }
+            for (const Point3& m : mirrors)
+            {
+                if (std::fabs(Dot(m, n)) > 0.01)
+                {
+                    message = "A symmetry plane must be square to the sketch's plane: the surface's heights are "
+                              "measured square to the sketch, so they can only mirror across planes square to it.";
+                    return false;
+                }
+            }
+        }
+        else if (options.base == SurfaceBase::Auto)
         {
             if (mirrors.size() == 2)
             {
@@ -515,6 +534,11 @@ namespace scancore
         {
             u = mirrors[0];
         }
+        else if (sketch)
+        {
+            u = options.sketchFrame.u;
+            u = Normalised(u - n * Dot(u, n));
+        }
         else if (options.base == SurfaceBase::XY)
         {
             u = X;
@@ -548,7 +572,7 @@ namespace scancore
         frame.v = Cross(n, u);
 
         // The origin in every symmetry plane, so the domain can be made symmetric.
-        Point3 origin = middle;
+        Point3 origin = sketch ? options.sketchFrame.origin : middle;
         for (const Point3& m : mirrors)
             origin = origin - m * Dot(origin, m);
         frame.origin = origin;
@@ -674,6 +698,39 @@ namespace scancore
         if (options.perimeter == SurfacePerimeter::Projection)
             for (const auto& q : flat)
                 include(q[0], q[1]);
+        // The sketch's outline in the frame (whose origin and axes may differ
+        // from the sketch's own), anticlockwise.
+        std::vector<std::array<double, 2>> sketchOutline;
+        if (options.perimeter == SurfacePerimeter::Sketch)
+        {
+            const SurfaceFrame& k = options.sketchFrame;
+            if (options.sketchOutline.size() < 3)
+            {
+                result.message = "Choose a sketch with a closed outline.";
+                return result;
+            }
+            if (std::fabs(Dot(Normalised(k.n), f.n)) < 0.05)
+            {
+                result.message = "The sketch is edge-on to the base plane, so its outline can't be projected onto "
+                                 "it. Choose another base plane, or Perimeter.";
+                return result;
+            }
+            double area = 0.0;
+            for (const auto& p : options.sketchOutline)
+            {
+                const auto q = project(k.origin + k.u * p[0] + k.v * p[1]);
+                sketchOutline.push_back({ q[0], q[1] });
+                include(q[0], q[1]);
+            }
+            for (size_t i = 0; i < sketchOutline.size(); ++i)
+            {
+                const auto& a = sketchOutline[i];
+                const auto& b = sketchOutline[(i + 1) % sketchOutline.size()];
+                area += a[0] * b[1] - b[0] * a[1];
+            }
+            if (area < 0.0)
+                std::reverse(sketchOutline.begin(), sketchOutline.end());
+        }
         if (options.perimeter == SurfacePerimeter::Box)
         {
             if (options.boxCorners.empty())
@@ -704,7 +761,7 @@ namespace scancore
             }
         }
         const double size = std::max({ s1 - s0, t1 - t0, 1e-6 });
-        const double offset = std::max(0.0, options.offset);
+        const double offset = (options.perimeter == SurfacePerimeter::Sketch) ? 0.0 : std::max(0.0, options.offset);
         const double marginS = 0.02 * std::max(s1 - s0, 0.05 * size) + offset;
         const double marginT = 0.02 * std::max(t1 - t0, 0.05 * size) + offset;
         s0 -= marginS;
@@ -790,6 +847,18 @@ namespace scancore
                 surface.points[i + j * best.countU] =
                     f.origin + f.u * s + f.v * t + f.n * best.heights[i + j * best.countU];
             }
+
+        // The trim: the sketch's outline as it is.
+        if (options.perimeter == SurfacePerimeter::Sketch)
+        {
+            for (const auto& p : sketchOutline)
+            {
+                const double u = std::clamp((p[0] - s0) / (s1 - s0), 0.0, 1.0);
+                const double v = std::clamp((p[1] - t0) / (t1 - t0), 0.0, 1.0);
+                result.outlineUV.push_back({ u, v });
+                result.outline.push_back(Evaluate(surface, u, v));
+            }
+        }
 
         // The trim: the outline of the whole scan, or of the selection, with
         // their mirrors, on the base plane.

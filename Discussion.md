@@ -9727,3 +9727,378 @@ Decisions are also recorded in the spec (`docs\SPEC.md`) and `CLAUDE.md`.
 > Core and tests are written; building the core and running its tests now.
 
 > The add-on now tracks the frame; updating the help and notes, then building.
+
+> Yes. In Orient, the Scan button can now pick the scan's own XY, YZ and ZX planes, its X, Y and Z axes, and its origin. That's the frame the scan file came in with from the scanner. It builds, all the core tests pass, including two new ones, and it's installed, but it hasn't been tried in Alibre yet. Nothing is committed.
+>
+> - **Drawing:** the new planes, axes and origin are drawn in purple, beside the box's red, green and blue ones. They're named "Scan XY plane", "Scan X axis", "Scan origin" and so on, and they follow every Move, Rotate, Scale and Align.
+> - **Where they're drawn:** each plane is drawn where the box's centre lands on it, and each axis level with the box's centre, so they sit by the scan even when the scanner's origin is far away. That was my choice.
+> - **Undo** puts the frame back along with everything else.
+> - **Other pickers:** Section, Silhouette and Section Series use the same picking, so their Scan Plane buttons can now slice on the scan's XY, YZ and ZX planes as well. Mid Plane can use them too.
+> - **Saving:** the frame is saved in the part with the scan. That needed a new format version, so a part saved by this version can't be read by an older ScanToAlibre.
+> - **Older parts:** a part saved before this change has no record of the scanner's frame. Its scan's frame is taken to be where the scan was when it was saved.
+> - **Notes:** I updated the help page (Orient, plus the Scan Plane fields in Section and Section Series), the spec and `CLAUDE.md`.
+>
+> **To test:**
+> 1. Load a scan and open Orient. Check that the purple Scan XY, YZ and ZX planes, Scan X, Y and Z axes and Scan origin are drawn.
+> 2. Move, Rotate or Align the scan, and check that the purple ones move with it.
+> 3. With Scan down, click each one. Its name should show in the Scan feature line.
+> 4. Align Scan XY plane onto Alibre's XY-Plane, then align Scan origin onto the Origin.
+> 5. Undo, and check that the frame goes back too.
+> 6. Save, close and reopen the part. The frame should come back where it was.
+> 7. In Section, push Scan Plane and pick Scan XY plane.
+> 8. Open a part saved before this change. Its frame should sit on the scan as it was saved.
+> 9. Check the help's Orient section, which has changed.
+
+### 🧑 Frank · 18:51
+
+> Commit and psh
+
+### 🤖 Claude
+
+> Frank's commits go straight to master, so I'll do the same.
+
+> I committed the scan frame change to ScanToAlibre's master as `ce33c08`, "Add the scan's own frame to Orient's scan picks", and pushed it to GitHub. The commit includes `Discussion.md` as it stood then. Rebuilding it afterwards has changed it again, so it isn't committed yet.
+
+### 🧑 Frank · 18:52
+
+> <local-command-stdout>Compacted </local-command-stdout>
+
+> in the dialog, surface perimeter group, allow selection of an external object as the perimeter of the surface.  We want to be able to select a sketch, which will be projected onto the new surface to define the permiter
+
+### 🤖 Claude
+
+> I'm checking how ScanToAlibre's own sketches are built and which sketch figure types Alibre 27.0.1 lets us read, so the plan covers splines too.
+
+> Questions:
+> - For the Surface dialog's new sketch perimeter, how should the sketch be chosen? A list is the proven way: in CAMForAlibre, clicking a sketch in the view selected nothing.
+>   - Drop-down list (Recommended): A 'Use sketch' radio button with a drop-down list of the part's 2D sketches. It's re-read on every refit, so edits to the sketch show up.
+>   - Click in Design Explorer: A Pick Sketch button, then click the sketch in Alibre's Design Explorer. It's unproven that Alibre reports this selection to an add-on in a part.
+> - Which way should the sketch be projected onto the new surface?
+>   - Along the base plane's normal (Recommended): The sketch is flattened onto the base plane, as the scan and selection outlines are now. It works with any base plane, but a sketch standing edge-on to the base is refused.
+>   - Along the sketch's normal: The sketch's plane becomes the base plane, so the Base plane choice is ignored while Use sketch is picked.
+> - Should the Offset (mm bigger every way) grow the sketch's outline too?
+>   - No, sketch is exact (Recommended): Offset is greyed out while Use sketch is picked. The surface is trimmed exactly to the sketch.
+>   - Yes, grow it: The sketch's outline is grown by the offset, the same as the other perimeters.
+
+### 🧑 Frank · 18:56
+
+> Answers:
+> - For the Surface dialog's new sketch perimeter, how should the sketch be chosen? A list is the proven way: in CAMForAlibre, clicking a sketch in the view selected nothing.
+>   **Drop-down list (Recommended)**
+> - Which way should the sketch be projected onto the new surface?
+>   **Along the sketch's normal**
+> - Should the Offset (mm bigger every way) grow the sketch's outline too?
+>   **No, sketch is exact (Recommended)**
+
+### 🤖 Claude
+
+> Plan:
+>
+> # Surface perimeter from a sketch (ScanToAlibre, Surface dialog)
+>
+> ## Context
+> The Surface dialog's "Surface perimeter" group trims the fitted surface to the scan's projection, the selection's outline, or a rectangle around the scan or its box (`SurfacePerimeter` in `core\SurfaceFit.h`). Frank wants a fifth choice: a sketch in the part sets the perimeter, projected onto the new surface.
+>
+> Frank's choices:
+> - **Choosing the sketch:** a "Use sketch" radio button with a drop-down list of the part's 2D sketches. This is the proven way; clicking sketches in the view selected nothing in CAMForAlibre.
+> - **Projection:** along the sketch's normal. The sketch's plane becomes the base plane, and the Base plane radio buttons are ignored and greyed while Use sketch is picked.
+> - **Offset:** greyed out while Use sketch is picked. The trim follows the sketch exactly.
+>
+> ## Core (`core\SurfaceFit`, new `core\SketchPerimeter`), tested
+> - **`SurfacePerimeter::Sketch`.** `SurfaceFitOptions` gets:
+>   - `SurfaceFrame sketchFrame`: the sketch's origin, u and v axes, with n = u x v;
+>   - `std::vector<std::array<double,2>> sketchOutline`: one closed polygon in that frame's (s, t) mm, anticlockwise, not repeating its first point.
+> - **`SurfaceBaseFrame`:**
+>   - For Sketch, the frame is `sketchFrame`. A frame with no outline gives "Choose a sketch."
+>   - Symmetry planes must be square to the sketch's plane. Otherwise it's refused, as a symmetry plane parallel to the base is now.
+> - **`FitScanSurface`:**
+>   - The domain is the samples' rectangle joined with the outline's bounds, plus the usual 2% margin and no offset. The symmetric-domain step only applies when a mirror lies along u or v, as now.
+>   - The trim is the outline itself, not `ProjectionOutline`. `outlineUV` and `outline` are filled from it, the same way as Projection's.
+>   - The selected samples are fitted as now. Where the sketch reaches past them, the bending penalty fills the surface.
+> - **New `core\SketchPerimeter.h/.cpp`** (no Alibre code), giving:
+>   - `SketchPiece`: a polyline in sketch (s, t) mm.
+>   - `SampleArc(centre, start, end, anticlockwise, tolerance)`.
+>   - `SampleBSplineCurve(order, knots, control points, weights, tolerance)`, using de Boor with rational weights.
+>   - `ClosedLoops(pieces, gap)`: chains pieces end to end within `gap` (0.01 mm), reversing them as needed, and returns the closed loops.
+>   - `LargestLoop`: picks the loop by area and makes it anticlockwise. The other loops are reported, not used (Claude's choice: the IGES writer trims to one outer loop).
+> - **Tests:**
+>   - **`tests\SketchPerimeterTests.cpp`:**
+>     - arcs within tolerance, either way round;
+>     - a B-spline curve against known points, plain and rational;
+>     - chaining shuffled and reversed pieces;
+>     - an open sketch giving no loop;
+>     - the largest of two loops.
+>   - **`tests\SurfaceFitTests.cpp`:**
+>     - a Sketch perimeter on a tilted frame: the outline lies on the surface, and the domain covers the sketch beyond the selection;
+>     - symmetry refused when it isn't square to the sketch.
+>   - New core files go in `core\ScanCore.vcxproj` and the tests project.
+>
+> ## Add-on
+> - **New `addon\SketchReader.h/.cpp`** (in the vcxproj and `.filters`):
+>   - **`ListPartSketches(sessionId)`:** the names of the part's 2D sketches, from `IADPartSession::GetSketches`.
+>   - **`ReadSketchPerimeter(sessionId, name, frame, outline, message)`:**
+>     - The frame comes from `MapFromSketchToWorld` at (0,0), (1,0) and (0,1), the same way as `addon\SketchWriter.cpp:200`, with the model-unit scale handled as SketchWriter does.
+>     - It reads the figures and skips reference and construction figures, as well as figures that can't be read (hr 0x8004032F, Alibre's hidden ones):
+>       - lines;
+>       - circular arcs, with their direction from the included angle as in CAMForAlibre's `ReadSketchFigures` (`AlibreCAM\addon\GeometryReader.cpp:1264`);
+>       - circles;
+>       - B-splines, from `IADSketchBspline::GetDefinition` and `GetBsplineData`, unproven. Section's own sketches are splines.
+>     - It samples them to the fit tolerance and calls `ClosedLoops`/`LargestLoop`.
+>     - It logs `[sketch]` with its counts, the loops found and the frame.
+>   - **Messages** for a missing sketch, no closed loop, or the scan seen edge-on (the selection's normals all square to the sketch's normal are fine; nothing extra is needed).
+> - **`ScanDocument::Surface`** gets `std::wstring sketchName`. `UpdateSurface` reads the sketch each time it fits, when the perimeter is Sketch, so edits to the sketch show on the next refit. It fills `options.sketchFrame` and `sketchOutline`; a failure becomes `result.message`.
+> - **Dialog** (`addon\SurfaceDialog.cpp`, `ScanToAlibre.rc`, `resource.h`, new 13xxx IDs):
+>   - The controls:
+>     - `IDC_SURF_SKETCH_USE`: a "Use sketch" radio button in the perimeter group;
+>     - `IDC_SURF_SKETCH`: a drop-down list beside it, filled on open and on `CBN_DROPDOWN`, which keeps the chosen name.
+>   - The perimeter group grows about 16 units, and everything below it moves down.
+>   - The behaviour while Use sketch is picked:
+>     - `OnOptionsChanged` reads the radio button and the name;
+>     - the Base plane radio buttons and Offset are greyed;
+>     - the result line says "Trimmed to <sketch>'s outline."
+> - **Help** (`help\ScanToAlibre.html#surface`):
+>   - Use sketch: the list, the projection along the sketch's normal, the base plane and offset being ignored, and one closed loop (the largest is used);
+>   - which figures are read.
+> - Also update `docs\SPEC.md` (Surface, with Frank's choices) and the `CLAUDE.md` current-state notes.
+>
+> ## Verification
+> 1. Build Release and run `bin\x64\Release\ScanCoreTests.exe`.
+> 2. Install with `deploy\install.ps1`, with Alibre closed.
+> 3. Frank's tests in Alibre:
+>    1. Draw a closed sketch over the scan, with lines, arcs and a circle, on a plane tilted from the world planes. Select an area, then pick Use sketch and the sketch:
+>       - Base plane and Offset are greyed;
+>       - the preview is trimmed to the sketch;
+>       - Create Surface inserts the surface trimmed to it.
+>    2. Edit the sketch and touch an option: the trim follows.
+>    3. Use a spline sketch made by Section.
+>    4. Use an open sketch: "no closed loop".
+>    5. Check the log's `[sketch]` lines.
+>    6. Check help's Surface section.
+
+*(Frank approved the plan.)*
+
+### 🤖 Claude
+
+> I'm writing the core sketch-perimeter code now, and checking how CAMForAlibre reads Alibre's number arrays so the spline reading can borrow that code.
+
+> Now the Sketch perimeter in the surface fit.
+
+> Now the tests.
+
+> The test's expectation was too tight: a polygon within 0.001 mm of a circle of radius 5 loses about 0.02 mm² of area. Loosening it.
+
+> Core done and tested. Now the add-on: the sketch reader, the scan document and the dialog.
+
+> Sketch reader written. Now the scan document and the Surface dialog's controls.
+
+> The `max` macro from Windows headers is getting in the way; fixing.
+
+> Builds clean. Now the help page, spec and CLAUDE.md.
+
+> Docs updated. Running the tests on the final build, then installing.
+
+> Alibre isn't running, so I'm installing now (it asks for administrator rights).
+
+> The Surface dialog's perimeter group now has a **Use sketch** option with a drop-down list of the part's sketches. It's built and installed but not tried in Alibre yet, and nothing is committed. All 110 core tests pass, including the new ones.
+>
+> **How it works:**
+> - **Choosing a sketch:** picking one from the list also selects Use sketch. The list is refreshed each time you open it.
+> - **Projection:** the sketch is projected onto the new surface along the sketch's own normal, so its plane becomes the base plane.
+>   - Base plane and Offset are greyed out.
+>   - Symmetry planes must be at right angles to the sketch, or you get a message saying so.
+> - **Surface extent:** the surface is fitted over the whole sketch, carrying on smoothly past the selected area. It's trimmed exactly to the sketch.
+> - **What's read:** lines, arcs, circles and splines. Construction figures and points are left out.
+> - **Closed outline:** the figures must join end to end, within 0.01 mm, into a closed outline. If there are several closed loops, the largest is used, because the surface can only be trimmed to one outer loop. An open sketch gives "no closed outline".
+> - **Edits:** the sketch is read again at every fit, so after editing it, change any option to refit.
+> - **Splines:** these are the uncertain part. I couldn't check how Alibre returns a spline's data. The code checks the curve it reads against the spline's end points and leaves the spline out, with a note in the log, if they don't match.
+>
+> The code is in [SketchPerimeter.cpp](core/SketchPerimeter.cpp), [SketchReader.cpp](addon/SketchReader.cpp) and [SurfaceDialog.cpp](addon/SurfaceDialog.cpp). I've also updated the Surface section of the help page, `docs\SPEC.md` and `CLAUDE.md`, and the installed help matches.
+>
+> **To test in Alibre:**
+> 1. Draw a closed sketch over the scan, with lines, an arc and a circle, on a plane tilted from the world planes.
+> 2. Select an area in Surface, then choose the sketch from the list. Check that:
+>    - Use sketch is selected;
+>    - Base plane and Offset are greyed;
+>    - the yellow outline follows the sketch;
+>    - the result line says "Trimmed to <sketch>'s outline".
+> 3. Create Surface, and check the inserted surface is trimmed to the sketch.
+> 4. Edit the sketch, change any option, and check the trim follows.
+> 5. Use a spline sketch made by Section. If it's refused, the log's `[sketch] first spline` line shows how Alibre gave me the data.
+> 6. Choose an open sketch and check the message.
+> 7. Tick a symmetry plane that isn't at right angles to the sketch and check it's refused.
+> 8. Read the help page's Surface section.
+
+### 🧑 Frank · 19:13
+
+> we need to make the base plane selectable when using a sketch perimeter.  base plane should also have the option of perimeter - so the sketch plane perimeter can be used, or the bounding box, etc
+
+### 🤖 Claude
+
+> Questions:
+> - In Surface's Base plane group, what should the new option do?
+>   - Sketch plane, any perimeter (Recommended): Add 'Sketch' beside Auto, XY, YZ and ZX: the chosen sketch's plane becomes the base plane. It works with every perimeter, so the scan projection, bounding rectangle, bounding box, selection or the sketch's own outline can be used on the sketch's plane.
+>   - Sketch plane, Use sketch only: Add 'Sketch', but only enabled while Use sketch is the perimeter. The other perimeters keep Auto, XY, YZ and ZX.
+>   - Something else: Describe it in the notes, for example Orient's box planes A, B and C as base planes.
+> - With Use sketch as the perimeter and an Auto, XY, YZ or ZX base plane, the sketch would be projected along that base plane's normal. When Use sketch is picked, should the base plane switch to Sketch by itself?
+>   - Switch to Sketch (Recommended): Picking Use sketch, or choosing a sketch from the list, sets the base plane to Sketch, as it works today. You can then change it.
+>   - Leave it: The base plane stays whatever it was.
+
+### 🧑 Frank · 19:14
+
+> Answers:
+> - In Surface's Base plane group, what should the new option do?
+>   **#1, but call it perimeter**
+> - With Use sketch as the perimeter and an Auto, XY, YZ or ZX base plane, the sketch would be projected along that base plane's normal. When Use sketch is picked, should the base plane switch to Sketch by itself?
+>   **Switch to Sketch (Recommended)**
+
+### 🤖 Claude
+
+> Plan:
+>
+> # Surface: a Perimeter base plane, and the base plane chosen freely with Use sketch (ScanToAlibre)
+>
+> ## Context
+> Use sketch (built today, untested in Alibre) forces the sketch's plane as the base plane and greys the Base plane radio buttons. Frank wants two changes:
+> - The base plane can be chosen with any perimeter.
+> - Base plane gets a new option, labelled **Perimeter** (Frank's name), that makes the chosen sketch's plane the base plane. It works with every perimeter: scan projection, bounding rectangle, bounding box, selection, or the sketch's own outline.
+>
+> Frank's choices:
+> - Perimeter works with every perimeter, not only Use sketch.
+> - Picking Use sketch, or choosing a sketch from the list, sets the base plane to Perimeter. It can then be changed.
+> - With an Auto, XY, YZ or ZX base plane, the sketch's outline is projected along that base plane's normal.
+> - Offset stays greyed for Use sketch only (his earlier choice).
+>
+> ## Core (`core\SurfaceFit.h/.cpp`), tested
+> - `SurfaceBase` gets `Sketch`, appended after ZX. The dialog shows it as "Perimeter".
+> - `SurfaceFitOptions::sketchFrame` is used when `base == Sketch`. `sketchOutline` is used when `perimeter == Sketch`. Both can be set together, or either alone.
+> - `SurfaceBaseFrame`: the `sketch` test (`core/SurfaceFit.cpp` ~line 470) becomes `options.base == SurfaceBase::Sketch`.
+>   - It needs a usable `sketchFrame.n`; otherwise the message is "Choose a sketch for the Perimeter base plane."
+>   - The symmetry check stays (a symmetry plane must be square to the sketch). u comes from the sketch unless a mirror gives it, and the origin is the sketch's origin.
+>   - With the other bases, the existing rules apply, whatever the perimeter.
+> - `FitScanSurface`:
+>   - With `perimeter == Sketch`, the outline must have at least 3 points ("Choose a sketch with a closed outline"). This check moves here from `SurfaceBaseFrame`.
+>   - The outline is already mapped through 3D by `project()`, so with an XY, YZ, ZX or Auto base it's projected along that base's normal.
+>   - New: refuse a sketch whose plane is nearly edge-on to the base plane (|sketch n · base n| < 0.05): "The sketch is edge-on to the base plane, so its outline can't be projected onto it. Choose another base plane, or Perimeter."
+>   - Offset is still ignored for the Sketch perimeter, and still applied for the others, including with a Perimeter base.
+> - Tests (`tests\SurfaceFitTests.cpp`):
+>   - Change the existing sketch test so the tilted case uses `base = Sketch`. Its "ignored" comment goes.
+>   - Use sketch with an XY base on the tilted sketch: each outline point's x and y equal a sketch corner's (projected along Z), and the frame's normal is Z.
+>   - A Perimeter base with the Box perimeter: the frame's normal is the sketch's, no outline is needed, and the offset still applies.
+>   - A vertical sketch with an XY base is refused as edge-on.
+>   - A Perimeter base with no frame is refused.
+>
+> ## Add-on
+> - **`addon\SketchReader`:** `ReadSketchPerimeter` gets a `needOutline` flag. With it false, success needs only the sketch's frame; the loops are still read and logged when they exist.
+> - **`ScanDocument`** (`UpdateSurface`): `sketchProblem` stops the fit when `base == Sketch` or `perimeter == Sketch`.
+> - **Dialog** (`addon\SurfaceDialog.cpp`, `ScanToAlibre.rc`, `resource.h`):
+>   - A new radio button, "Perimeter" (`IDC_SURF_BASE_SKETCH` 13156, `_APS_NEXT` values to 13157), after ZX in the Base plane group, so it's in the same radio group. `kBaseIds` becomes 5 entries; set the radio buttons with a `CheckDlgButton` loop instead of `CheckRadioButton`, since the IDs aren't contiguous. Add an `ON_BN_CLICKED` for it.
+>   - `ShowSymmetryChoices`:
+>     - stops greying the base radio buttons;
+>     - greys Offset only for the Sketch perimeter;
+>     - with a Perimeter base, enables every symmetry box.
+>   - The sketch list is enabled when the base is Perimeter or the perimeter is Use sketch. It stays in the perimeter group.
+>   - `OnOptionsChanged`:
+>     - It clears the base plane's own symmetry box only for XY, YZ and ZX bases, as it did before Use sketch.
+>     - When Use sketch has just been picked (the perimeter changed to Sketch), it also sets the base to Perimeter.
+>     - With Perimeter or Use sketch and no sketch chosen: "Choose the sketch from the list."
+>   - `OnSketchChosen`: choosing a sketch picks Use sketch and the Perimeter base (Frank's choice). It refits when both are already set.
+>   - `ReadSketch` runs when the base is Perimeter or the perimeter is Use sketch, with `needOutline` only for Use sketch.
+>   - The result line keeps "Trimmed to <sketch>'s outline."
+> - **Docs:**
+>   - Help (`help\ScanToAlibre.html#surface`): the Base plane section gets Perimeter (the chosen sketch's plane, with any perimeter); Use sketch says it's projected along the base plane's normal and that picking it sets the base to Perimeter.
+>   - `docs\SPEC.md` Surface (Frank's choices) and the `CLAUDE.md` Use sketch line.
+>   - Reinstall.
+>
+> ## Verification
+> 1. Build Release and run `bin\x64\Release\ScanCoreTests.exe`.
+> 2. Install with `deploy\install.ps1`, with Alibre closed.
+> 3. Frank's tests in Alibre:
+>    1. Pick Use sketch: the base plane becomes Perimeter, the base radio buttons stay usable, and Offset is greyed.
+>    2. With Use sketch and an XY base on a tilted sketch, the trim is the sketch seen from above.
+>    3. Use a Perimeter base with Use scan bounding box, then with Use selection: the surface is measured from the sketch's plane, and Offset works.
+>    4. With a sketch standing upright and an XY base, check the edge-on message.
+>    5. Tick symmetry with the Perimeter base.
+>    6. Read the help page's Surface section.
+
+*(Frank turned the plan down.)*
+
+### 🧑 Frank · 19:15
+
+> Is the switch to sketch fixed?  Or can the user change the base plane?
+
+### 🤖 Claude
+
+> Plan:
+>
+> # Surface: a Perimeter base plane, and the base plane chosen freely with Use sketch (ScanToAlibre)
+>
+> ## Context
+> Use sketch (built today, untested in Alibre) forces the sketch's plane as the base plane and greys the Base plane radio buttons. Frank wants two changes:
+> - The base plane can be chosen with any perimeter.
+> - Base plane gets a new option, labelled **Perimeter** (Frank's name), that makes the chosen sketch's plane the base plane. It works with every perimeter: scan projection, bounding rectangle, bounding box, selection, or the sketch's own outline.
+>
+> Frank's choices:
+> - Perimeter works with every perimeter, not only Use sketch.
+> - Picking Use sketch, or choosing a sketch from the list, sets the base plane to Perimeter once, as a starting point. It isn't fixed: the user can then pick Auto, XY, YZ or ZX, and that choice stays. It only switches back to Perimeter if Use sketch is picked again after another perimeter, or a different sketch is chosen.
+> - With an Auto, XY, YZ or ZX base plane, the sketch's outline is projected along that base plane's normal.
+> - Offset stays greyed for Use sketch only (his earlier choice).
+>
+> ## Core (`core\SurfaceFit.h/.cpp`), tested
+> - `SurfaceBase` gets `Sketch`, appended after ZX. The dialog shows it as "Perimeter".
+> - `SurfaceFitOptions::sketchFrame` is used when `base == Sketch`. `sketchOutline` is used when `perimeter == Sketch`. Both can be set together, or either alone.
+> - `SurfaceBaseFrame`: the `sketch` test (`core/SurfaceFit.cpp` ~line 470) becomes `options.base == SurfaceBase::Sketch`.
+>   - It needs a usable `sketchFrame.n`; otherwise the message is "Choose a sketch for the Perimeter base plane."
+>   - The symmetry check stays (a symmetry plane must be square to the sketch). u comes from the sketch unless a mirror gives it, and the origin is the sketch's origin.
+>   - With the other bases, the existing rules apply, whatever the perimeter.
+> - `FitScanSurface`:
+>   - With `perimeter == Sketch`, the outline must have at least 3 points ("Choose a sketch with a closed outline"). This check moves here from `SurfaceBaseFrame`.
+>   - The outline is already mapped through 3D by `project()`, so with an XY, YZ, ZX or Auto base it's projected along that base's normal.
+>   - New: refuse a sketch whose plane is nearly edge-on to the base plane (|sketch n · base n| < 0.05): "The sketch is edge-on to the base plane, so its outline can't be projected onto it. Choose another base plane, or Perimeter."
+>   - Offset is still ignored for the Sketch perimeter, and still applied for the others, including with a Perimeter base.
+> - Tests (`tests\SurfaceFitTests.cpp`):
+>   - Change the existing sketch test so the tilted case uses `base = Sketch`. Its "ignored" comment goes.
+>   - Use sketch with an XY base on the tilted sketch: each outline point's x and y equal a sketch corner's (projected along Z), and the frame's normal is Z.
+>   - A Perimeter base with the Box perimeter: the frame's normal is the sketch's, no outline is needed, and the offset still applies.
+>   - A vertical sketch with an XY base is refused as edge-on.
+>   - A Perimeter base with no frame is refused.
+>
+> ## Add-on
+> - **`addon\SketchReader`:** `ReadSketchPerimeter` gets a `needOutline` flag. With it false, success needs only the sketch's frame; the loops are still read and logged when they exist.
+> - **`ScanDocument`** (`UpdateSurface`): `sketchProblem` stops the fit when `base == Sketch` or `perimeter == Sketch`.
+> - **Dialog** (`addon\SurfaceDialog.cpp`, `ScanToAlibre.rc`, `resource.h`):
+>   - A new radio button, "Perimeter" (`IDC_SURF_BASE_SKETCH` 13156, `_APS_NEXT` values to 13157), after ZX in the Base plane group, so it's in the same radio group. `kBaseIds` becomes 5 entries; set the radio buttons with a `CheckDlgButton` loop instead of `CheckRadioButton`, since the IDs aren't contiguous. Add an `ON_BN_CLICKED` for it.
+>   - `ShowSymmetryChoices`:
+>     - stops greying the base radio buttons;
+>     - greys Offset only for the Sketch perimeter;
+>     - with a Perimeter base, enables every symmetry box.
+>   - The sketch list is enabled when the base is Perimeter or the perimeter is Use sketch. It stays in the perimeter group.
+>   - `OnOptionsChanged`:
+>     - It clears the base plane's own symmetry box only for XY, YZ and ZX bases, as it did before Use sketch.
+>     - When Use sketch has just been picked (the perimeter changed to Sketch), it also sets the base to Perimeter.
+>     - With Perimeter or Use sketch and no sketch chosen: "Choose the sketch from the list."
+>   - `OnSketchChosen`: choosing a sketch picks Use sketch and the Perimeter base (Frank's choice). It refits when both are already set.
+>   - `ReadSketch` runs when the base is Perimeter or the perimeter is Use sketch, with `needOutline` only for Use sketch.
+>   - The result line keeps "Trimmed to <sketch>'s outline."
+> - **Docs:**
+>   - Help (`help\ScanToAlibre.html#surface`): the Base plane section gets Perimeter (the chosen sketch's plane, with any perimeter); Use sketch says it's projected along the base plane's normal and that picking it sets the base to Perimeter.
+>   - `docs\SPEC.md` Surface (Frank's choices) and the `CLAUDE.md` Use sketch line.
+>   - Reinstall.
+>
+> ## Verification
+> 1. Build Release and run `bin\x64\Release\ScanCoreTests.exe`.
+> 2. Install with `deploy\install.ps1`, with Alibre closed.
+> 3. Frank's tests in Alibre:
+>    1. Pick Use sketch: the base plane becomes Perimeter, the base radio buttons stay usable, and Offset is greyed.
+>    2. With Use sketch and an XY base on a tilted sketch, the trim is the sketch seen from above.
+>    3. Use a Perimeter base with Use scan bounding box, then with Use selection: the surface is measured from the sketch's plane, and Offset works.
+>    4. With a sketch standing upright and an XY base, check the edge-on message.
+>    5. Tick symmetry with the Perimeter base.
+>    6. Read the help page's Surface section.
+
+*(Frank approved the plan.)*
+
+### 🤖 Claude
+
+> Core and tests pass. Now the add-on.
+
+> Builds and tests pass. Updating the docs.

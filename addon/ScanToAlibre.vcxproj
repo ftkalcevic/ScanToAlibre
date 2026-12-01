@@ -115,6 +115,7 @@
     <ClCompile Include="SectionDialog.cpp" />
     <ClCompile Include="SectionSeriesDialog.cpp" />
     <ClCompile Include="SurfaceDialog.cpp" />
+    <ClCompile Include="SketchReader.cpp" />
     <ClCompile Include="SketchWriter.cpp" />
     <ClCompile Include="RefineDialog.cpp" />
     <ClCompile Include="StepDialog.cpp" />
@@ -140,6 +141,7 @@
     <ClInclude Include="SectionDialog.h" />
     <ClInclude Include="SectionSeriesDialog.h" />
     <ClInclude Include="SurfaceDialog.h" />
+    <ClInclude Include="SketchReader.h" />
     <ClInclude Include="SketchWriter.h" />
     <ClInclude Include="RefineDialog.h" />
     <ClInclude Include="StepDialog.h" />

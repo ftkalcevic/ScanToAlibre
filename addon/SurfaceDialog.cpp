@@ -7,6 +7,7 @@
 #include "ScanDocument.h"
 #include "ScanImport.h"
 #include "ScanViewCommand.h"
+#include "SketchReader.h"
 #include "Log.h"
 
 #include "Symmetry.h"
@@ -47,6 +48,18 @@ namespace
         return wide;
     }
 
+    std::string Narrow(const std::wstring& text)
+    {
+        if (text.empty())
+            return std::string();
+        const int length =
+            WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+        std::string narrow(length, '\0');
+        WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), &narrow[0], length, nullptr,
+                            nullptr);
+        return narrow;
+    }
+
     // A number from an edit box, or false if it doesn't read as one.
     bool ReadEdit(CWnd* pDialog, int id, double& value)
     {
@@ -71,7 +84,9 @@ namespace
         return text;
     }
 
-    const int kBaseIds[4] = { IDC_SURF_BASE_AUTO, IDC_SURF_BASE_XY, IDC_SURF_BASE_YZ, IDC_SURF_BASE_ZX };
+    // In SurfaceBase's order: Auto, XY, YZ, ZX, Sketch (shown as Perimeter).
+    const int kBaseIds[5] = { IDC_SURF_BASE_AUTO, IDC_SURF_BASE_XY, IDC_SURF_BASE_YZ, IDC_SURF_BASE_ZX,
+                              IDC_SURF_BASE_SKETCH };
 }
 
 void SurfaceViewChanged()
@@ -91,6 +106,7 @@ BEGIN_MESSAGE_MAP(CSurfaceDlg, CStepDialog)
     ON_BN_CLICKED(IDC_SURF_BASE_XY, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_BASE_YZ, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_BASE_ZX, &CSurfaceDlg::OnOptionsChanged)
+    ON_BN_CLICKED(IDC_SURF_BASE_SKETCH, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_SYM_XY, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_SYM_YZ, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_SYM_ZX, &CSurfaceDlg::OnOptionsChanged)
@@ -99,6 +115,9 @@ BEGIN_MESSAGE_MAP(CSurfaceDlg, CStepDialog)
     ON_BN_CLICKED(IDC_SURF_RECTANGLE, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_BOX, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_SELECTION, &CSurfaceDlg::OnOptionsChanged)
+    ON_BN_CLICKED(IDC_SURF_SKETCH_USE, &CSurfaceDlg::OnOptionsChanged)
+    ON_CBN_DROPDOWN(IDC_SURF_SKETCH, &CSurfaceDlg::OnSketchDropDown)
+    ON_CBN_SELCHANGE(IDC_SURF_SKETCH, &CSurfaceDlg::OnSketchChosen)
     ON_EN_CHANGE(IDC_SURF_OFFSET, &CSurfaceDlg::OnOptionsChanged)
     ON_EN_CHANGE(IDC_SURF_TOLERANCE, &CSurfaceDlg::OnOptionsChanged)
     ON_EN_CHANGE(IDC_SURF_SMOOTHING, &CSurfaceDlg::OnOptionsChanged)
@@ -123,7 +142,7 @@ BOOL CSurfaceDlg::OnInitDialog()
         const scancore::SurfaceFitOptions& o = s.options;
         SetDlgItemText(IDC_SURF_ANGLE, Number(s.smoothAngle));
         SetDlgItemText(IDC_SURF_RADIUS, Number(s.brushRadius));
-        CheckRadioButton(IDC_SURF_BASE_AUTO, IDC_SURF_BASE_ZX, kBaseIds[static_cast<int>(o.base)]);
+        ShowBase(o.base);
         CheckDlgButton(IDC_SURF_SYM_XY, o.symmetryXY ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SURF_SYM_YZ, o.symmetryYZ ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SURF_SYM_ZX, o.symmetryZX ? BST_CHECKED : BST_UNCHECKED);
@@ -131,11 +150,14 @@ BOOL CSurfaceDlg::OnInitDialog()
         CheckDlgButton(IDC_SURF_RECTANGLE, o.perimeter == SurfacePerimeter::Rectangle ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SURF_BOX, o.perimeter == SurfacePerimeter::Box ? BST_CHECKED : BST_UNCHECKED);
         CheckDlgButton(IDC_SURF_SELECTION, o.perimeter == SurfacePerimeter::Selection ? BST_CHECKED : BST_UNCHECKED);
+        CheckDlgButton(IDC_SURF_SKETCH_USE, o.perimeter == SurfacePerimeter::Sketch ? BST_CHECKED : BST_UNCHECKED);
         SetDlgItemText(IDC_SURF_OFFSET, Number(o.offset));
         SetDlgItemText(IDC_SURF_TOLERANCE, Number(o.tolerance));
         SetDlgItemText(IDC_SURF_SMOOTHING, Number(o.smoothing));
-        // The scan may have changed since the last fit.
+        FillSketches();
+        // The scan (or the sketch) may have changed since the last fit.
         CWaitCursor wait;
+        ReadSketch();
         pScan->UpdateSurface();
     }
     m_filling = false;
@@ -192,8 +214,12 @@ void CSurfaceDlg::UpdateFromScan()
                           r.outline.empty() ? L""
                           : pScan->surface.options.perimeter == SurfacePerimeter::Projection
                               ? L" Trimmed to the scan's outline."
+                          : pScan->surface.options.perimeter == SurfacePerimeter::Sketch
+                              ? static_cast<LPCWSTR>(L" Trimmed to " + CString(pScan->surface.sketchName.c_str()) +
+                                                     L"'s outline.")
                               : L" Trimmed to the selection's outline.");
-            if (pScan->surface.options.offset > 0.0)
+            if (pScan->surface.options.offset > 0.0 &&
+                pScan->surface.options.perimeter != SurfacePerimeter::Sketch)
             {
                 CString offset;
                 offset.Format(L" The perimeter is %g mm bigger.", pScan->surface.options.offset);
@@ -263,10 +289,99 @@ void CSurfaceDlg::ShowClickMode()
 void CSurfaceDlg::ShowSymmetryChoices()
 {
     const ScanDocument* pScan = FindScan(m_sessionId);
+    const bool sketch = pScan != nullptr && pScan->surface.options.perimeter == SurfacePerimeter::Sketch;
     const SurfaceBase base = (pScan != nullptr) ? pScan->surface.options.base : SurfaceBase::Auto;
     GetDlgItem(IDC_SURF_SYM_XY)->EnableWindow(base != SurfaceBase::XY);
     GetDlgItem(IDC_SURF_SYM_YZ)->EnableWindow(base != SurfaceBase::YZ);
     GetDlgItem(IDC_SURF_SYM_ZX)->EnableWindow(base != SurfaceBase::ZX);
+    GetDlgItem(IDC_SURF_OFFSET)->EnableWindow(!sketch);
+}
+
+void CSurfaceDlg::ShowBase(SurfaceBase base)
+{
+    for (int k = 0; k < 5; ++k)
+        CheckDlgButton(kBaseIds[k], k == static_cast<int>(base) ? BST_CHECKED : BST_UNCHECKED);
+}
+
+void CSurfaceDlg::FillSketches()
+{
+    ScanDocument* pScan = FindScan(m_sessionId);
+    CComboBox* pList = static_cast<CComboBox*>(GetDlgItem(IDC_SURF_SKETCH));
+    pList->ResetContent();
+    for (const std::wstring& name : ListPartSketches(m_sessionId))
+        pList->AddString(name.c_str());
+    if (pScan != nullptr && !pScan->surface.sketchName.empty())
+        pList->SelectString(-1, pScan->surface.sketchName.c_str());
+    // SelectString takes a prefix; only the exact name counts.
+    const int chosen = pList->GetCurSel();
+    if (chosen != CB_ERR && pScan != nullptr)
+    {
+        CString text;
+        pList->GetLBText(chosen, text);
+        if (pScan->surface.sketchName != static_cast<LPCWSTR>(text))
+            pList->SetCurSel(-1);
+    }
+}
+
+void CSurfaceDlg::ReadSketch()
+{
+    ScanDocument* pScan = FindScan(m_sessionId);
+    if (pScan == nullptr)
+        return;
+    scancore::SurfaceFitOptions& o = pScan->surface.options;
+    const bool outline = o.perimeter == SurfacePerimeter::Sketch;
+    if (!outline && o.base != SurfaceBase::Sketch)
+        return;
+    std::wstring message;
+    const double tolerance = std::clamp(o.tolerance, 0.005, 0.05);
+    if (ReadSketchPerimeter(m_sessionId, pScan->surface.sketchName, tolerance, outline, o.sketchFrame,
+                            o.sketchOutline, message))
+    {
+        pScan->surface.sketchProblem.clear();
+        if (!message.empty())
+            SetStatus(message.c_str());
+    }
+    else
+    {
+        o.sketchOutline.clear();
+        pScan->surface.sketchProblem = Narrow(message);
+    }
+}
+
+void CSurfaceDlg::OnSketchDropDown()
+{
+    FillSketches();
+}
+
+void CSurfaceDlg::OnSketchChosen()
+{
+    ScanDocument* pScan = FindScan(m_sessionId);
+    if (m_filling || pScan == nullptr)
+        return;
+    CComboBox* pList = static_cast<CComboBox*>(GetDlgItem(IDC_SURF_SKETCH));
+    const int chosen = pList->GetCurSel();
+    if (chosen == CB_ERR)
+        return;
+    CString text;
+    pList->GetLBText(chosen, text);
+    pScan->surface.sketchName = static_cast<LPCWSTR>(text);
+    // Choosing a sketch picks Use sketch and the Perimeter base plane (which
+    // can then be changed).
+    m_filling = true;
+    for (int id : { IDC_SURF_PROJECTION, IDC_SURF_RECTANGLE, IDC_SURF_BOX, IDC_SURF_SELECTION })
+        CheckDlgButton(id, BST_UNCHECKED);
+    CheckDlgButton(IDC_SURF_SKETCH_USE, BST_CHECKED);
+    ShowBase(SurfaceBase::Sketch);
+    m_filling = false;
+    const scancore::SurfaceFitOptions& o = pScan->surface.options;
+    if (o.perimeter == SurfacePerimeter::Sketch && o.base == SurfaceBase::Sketch)
+    {
+        SetStatus(L"");
+        ShowSymmetryChoices();
+        Refit();
+        return;
+    }
+    OnOptionsChanged();
 }
 
 void CSurfaceDlg::Refit()
@@ -276,6 +391,7 @@ void CSurfaceDlg::Refit()
         return;
     {
         CWaitCursor wait;
+        ReadSketch();
         pScan->UpdateSurface();
     }
     RefreshScanViews();
@@ -319,12 +435,25 @@ void CSurfaceDlg::OnOptionsChanged()
     if (m_filling || pScan == nullptr)
         return;
     scancore::SurfaceFitOptions o = pScan->surface.options;
-    for (int k = 0; k < 4; ++k)
+    for (int k = 0; k < 5; ++k)
         if (IsDlgButtonChecked(kBaseIds[k]) == BST_CHECKED)
             o.base = static_cast<SurfaceBase>(k);
 
-    // The base plane's own symmetry box is greyed and cleared.
+    o.perimeter = IsDlgButtonChecked(IDC_SURF_RECTANGLE) == BST_CHECKED   ? SurfacePerimeter::Rectangle
+                  : IsDlgButtonChecked(IDC_SURF_BOX) == BST_CHECKED        ? SurfacePerimeter::Box
+                  : IsDlgButtonChecked(IDC_SURF_PROJECTION) == BST_CHECKED ? SurfacePerimeter::Projection
+                  : IsDlgButtonChecked(IDC_SURF_SKETCH_USE) == BST_CHECKED ? SurfacePerimeter::Sketch
+                                                                           : SurfacePerimeter::Selection;
+
+    // Picking Use sketch starts with the sketch's own plane as the base plane
+    // (Perimeter); it can then be changed.
     m_filling = true;
+    if (o.perimeter == SurfacePerimeter::Sketch && pScan->surface.options.perimeter != SurfacePerimeter::Sketch)
+    {
+        o.base = SurfaceBase::Sketch;
+        ShowBase(o.base);
+    }
+    // The base plane's own symmetry box is greyed and cleared.
     if (o.base == SurfaceBase::XY)
         CheckDlgButton(IDC_SURF_SYM_XY, BST_UNCHECKED);
     if (o.base == SurfaceBase::YZ)
@@ -332,14 +461,10 @@ void CSurfaceDlg::OnOptionsChanged()
     if (o.base == SurfaceBase::ZX)
         CheckDlgButton(IDC_SURF_SYM_ZX, BST_UNCHECKED);
     m_filling = false;
+    const bool needSketch = o.perimeter == SurfacePerimeter::Sketch || o.base == SurfaceBase::Sketch;
     o.symmetryXY = IsDlgButtonChecked(IDC_SURF_SYM_XY) == BST_CHECKED;
     o.symmetryYZ = IsDlgButtonChecked(IDC_SURF_SYM_YZ) == BST_CHECKED;
     o.symmetryZX = IsDlgButtonChecked(IDC_SURF_SYM_ZX) == BST_CHECKED;
-    o.perimeter = IsDlgButtonChecked(IDC_SURF_RECTANGLE) == BST_CHECKED ? SurfacePerimeter::Rectangle
-                  : IsDlgButtonChecked(IDC_SURF_BOX) == BST_CHECKED   ? SurfacePerimeter::Box
-                  : IsDlgButtonChecked(IDC_SURF_PROJECTION) == BST_CHECKED ? SurfacePerimeter::Projection
-                                                                       : SurfacePerimeter::Selection;
-
     double tolerance = 0.0, smoothing = 0.0, offset = 0.0;
     if (!ReadEdit(this, IDC_SURF_TOLERANCE, tolerance) || !ReadEdit(this, IDC_SURF_SMOOTHING, smoothing) ||
         !ReadEdit(this, IDC_SURF_OFFSET, offset))
@@ -370,7 +495,7 @@ void CSurfaceDlg::OnOptionsChanged()
         return;
     pScan->surface.options = o;
     ShowSymmetryChoices();
-    SetStatus(L"");
+    SetStatus(needSketch && pScan->surface.sketchName.empty() ? L"Choose the sketch from the list." : L"");
     Refit();
 }
 

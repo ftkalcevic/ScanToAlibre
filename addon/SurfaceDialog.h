@@ -10,6 +10,7 @@
 #pragma once
 
 #include "StepDialog.h"
+#include "SurfaceFit.h"
 
 class CSurfaceDlg : public CStepDialog
 {
@@ -30,6 +31,8 @@ protected:
     afx_msg void OnOptionsChanged();
     afx_msg void OnCreate();
     afx_msg void OnDetect();
+    afx_msg void OnSketchDropDown();
+    afx_msg void OnSketchChosen();
 
     DECLARE_MESSAGE_MAP()
 
@@ -37,8 +40,16 @@ private:
     void SetStatus(const CString& text);
     void ToggleClickMode(int mode);
     void ShowClickMode();
-    // Greys the symmetry box of the base plane (a plane can't mirror across itself).
+    // Greys the symmetry box of the base plane (a plane can't mirror across
+    // itself), and with Use sketch the offset, which it doesn't use.
     void ShowSymmetryChoices();
+    // Fills the sketch list with the part's sketches, keeping the chosen one.
+    void FillSketches();
+    // With Use sketch or the Perimeter base plane, reads the chosen sketch into
+    // the fit's options (or why it can't be used), so edits to it show at every fit.
+    void ReadSketch();
+    // Ticks the base plane's radio button.
+    void ShowBase(scancore::SurfaceBase base);
     // Fits again, then redraws.
     void Refit();
 

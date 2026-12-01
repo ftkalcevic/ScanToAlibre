@@ -76,6 +76,7 @@
     <ClCompile Include="ScanData.cpp" />
     <ClCompile Include="ScanFile.cpp" />
     <ClCompile Include="Silhouette.cpp" />
+    <ClCompile Include="SketchPerimeter.cpp" />
     <ClCompile Include="Smooth.cpp" />
     <ClCompile Include="Symmetry.cpp" />
     <ClCompile Include="SurfaceFit.cpp" />
@@ -97,6 +98,7 @@
     <ClInclude Include="ScanData.h" />
     <ClInclude Include="ScanFile.h" />
     <ClInclude Include="Silhouette.h" />
+    <ClInclude Include="SketchPerimeter.h" />
     <ClInclude Include="Smooth.h" />
     <ClInclude Include="Symmetry.h" />
     <ClInclude Include="SurfaceFit.h" />

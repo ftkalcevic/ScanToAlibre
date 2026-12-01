@@ -32,12 +32,23 @@ namespace scancore
     std::vector<int> BrushArea(const Mesh& mesh, const std::vector<std::array<int, 3>>& neighbours, int seed,
                                const Point3& centre, double radius);
 
-    enum class SurfaceBase { Auto, XY, YZ, ZX };
+    // Sketch: the plane of the chosen sketch (sketchFrame), with any perimeter;
+    // the dialog calls it Perimeter.
+    enum class SurfaceBase { Auto, XY, YZ, ZX, Sketch };
     // Projection: trimmed to the outline of the whole scan projected on the
     // base plane. Selection: trimmed to the selection's outline there.
     // Rectangle: the rectangle round the selection's outline. Box: the
     // rectangle round the scan's box (boxCorners) projected on the base plane.
-    enum class SurfacePerimeter { Projection, Rectangle, Box, Selection };
+    // Sketch: trimmed to a sketch's outline (sketchOutline, in sketchFrame),
+    // projected along the base plane's normal; offset isn't used.
+    enum class SurfacePerimeter { Projection, Rectangle, Box, Selection, Sketch };
+
+    // The plane the heights are measured from: point, in-plane directions u and v,
+    // and the normal n (u x v), all unit.
+    struct SurfaceFrame
+    {
+        Point3 origin, u, v, n;
+    };
 
     struct SurfaceFitOptions
     {
@@ -48,17 +59,15 @@ namespace scancore
         SurfacePerimeter perimeter = SurfacePerimeter::Selection;
         double offset = 0.0;            // mm the perimeter is made bigger by, every way
         std::vector<Point3> boxCorners; // the scan's box, for Box
+        // The chosen sketch's plane (for the Sketch base, and to place the
+        // outline), and for the Sketch perimeter its outline in that frame's
+        // (s, t) mm, closed, not repeating its first point.
+        SurfaceFrame sketchFrame;
+        std::vector<std::array<double, 2>> sketchOutline;
         double tolerance = 0.05;        // mm, for 99% of the points
         double smoothing = 0.2;         // 0 to 1
         int maxControlPoints = 40;      // each way
         size_t maxSamples = 60000;
-    };
-
-    // The plane the heights are measured from: point, in-plane directions u and v,
-    // and the normal n (u x v), all unit.
-    struct SurfaceFrame
-    {
-        Point3 origin, u, v, n;
     };
 
     struct SurfaceFitResult
@@ -70,7 +79,7 @@ namespace scancore
         double s0 = 0, s1 = 0, t0 = 0, t1 = 0;     // the domain on the base plane, mm
         BSplineSurface surface;         // parameters 0 to 1 each way, in mm
 
-        // The trim, for Projection and Selection: the outline in the surface's parameters
+        // The trim, for Projection, Selection and Sketch: the outline in the surface's parameters
         // (anticlockwise, not repeating its first point) and the same points on
         // the surface. Empty for Rectangle.
         std::vector<std::array<double, 2>> outlineUV;
