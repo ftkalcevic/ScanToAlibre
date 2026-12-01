@@ -10258,3 +10258,207 @@ Decisions are also recorded in the spec (`docs\SPEC.md`) and `CLAUDE.md`.
 > Now the dialog edits.
 
 > The build is clean. Next are the docs: help, spec and CLAUDE.md.
+
+> Yes, and it's now built and installed, but not yet tested in Alibre.
+>
+> **How it works:** the scan's points on the far side of the mirror plane are reflected onto the near side, and one surface is fitted to both sides' points together. The second surface is that fit's exact mirror image. So both halves of the scan shape the pair, which a plain mirror copy in Alibre wouldn't do. The near side is whichever side holds more of the selection. If you select only one side, you still get the pair.
+>
+> **In the Surface dialog:** a new Mirrored pair group sits under Symmetry. It has a "Make a mirrored pair across" tick box and Alibre Plane and Scan Plane buttons, which pick the plane the same way as in Section. The plane is drawn yellow and both surfaces green. The result line gives each side's point count and RMS. A big difference between the two means the scan's sides aren't alike.
+>
+> **Perimeters and Symmetry:**
+> - The perimeter is worked out after folding: Projection and Selection use the folded outline, and Bounding box takes the near half of the box.
+> - A sketch drawn on the far side is reflected to the near side.
+> - The Symmetry boxes still apply to each surface on its own. One whose plane is parallel to the mirror plane is refused.
+>
+> **Create:** the button reads Create Surfaces and inserts two files, `scan-surface-n.igs` and `scan-surface-n-mirror.igs`.
+>
+> The core tests pass, including 3 new ones: the fit lands halfway between unequal bumps, the mirror is exact, and the box and scan outline are folded. The help page, `docs\SPEC.md` and `CLAUDE.md` are updated, and `Discussion.md` is rebuilt. Nothing is committed.
+>
+> To test in Alibre:
+> 1. Tick Mirrored pair, push Scan Plane and click Symmetry plane 1. The plane should draw yellow, with a green grid on each side.
+> 2. Push Alibre Plane and click the YZ-Plane, then try a flat face.
+> 3. Select both panels and check the result line's two counts and RMS. Then select only one side: the pair should still be made.
+> 4. Push Create Surfaces. Two design surfaces should be inserted, mirror images of each other, and each should work with Extrude To Geometry.
+> 5. Try each perimeter with the pair, including Use sketch with a sketch on either side.
+> 6. Tick YZ symmetry while mirroring across a YZ-parallel plane, and check the message.
+> 7. Read the help's new Mirrored pair section in Surface.
+
+### 🧑 Frank · 19:56
+
+> commit and push
+
+### 🤖 Claude
+
+> I committed the mirrored pair as `db0c88a` and pushed it to `master` on GitHub. `Discussion.md` was rebuilt after the commit, so its latest change isn't committed yet. Git also warned that it will convert `CLAUDE.md`'s LF line endings to CRLF in the repository; your working copy keeps LF.
+
+### 🧑 Frank · 19:58
+
+> <local-command-stdout>Compacted </local-command-stdout>
+
+> I
+
+### 🤖 Claude
+
+> The mirrored pair is committed as `db0c88a` and pushed to `master`. I rebuilt `Discussion.md` after the commit, so it now has uncommitted changes.
+>
+> None of this has been tried in Alibre yet. The Release build is clean, all 114 core tests pass, and the installed add-on and help page match the repository.
+>
+> To test in Alibre:
+> 1. Tick **Mirrored pair**, press **Scan Plane** and click a scan plane. Then try **Alibre Plane** with a design plane or a flat face. The plane should draw yellow, with a green grid on each side.
+> 2. Select both sides of the part, then only one side. The result line should give each side's point count and RMS, and a one-sided selection should still give the pair.
+> 3. **Create Surfaces** should insert `scan-surface-n.igs` and `scan-surface-n-mirror.igs`. Check that each works with Extrude To Geometry.
+> 4. Try each perimeter with the pair: Projection, Rectangle, Box, Selection and Use sketch.
+> 5. Tick a Symmetry box whose plane is parallel to the mirror plane. It should be refused with a message.
+> 6. Read the new Mirrored pair section in the help page.
+
+### 🧑 Frank · 20:04
+
+> I've created a collection of surfaces and I'm trying to use the alibre trim feature to chop them at the intersection.  It sometimes works.  Other times it deletes the section I didn't select, and when I edit the trim feature again the section to remove has changed.  Could this be because of the way the surfaces are created?  Do they have direction, or order?
+
+### 🤖 Claude
+
+> Yes, the surfaces do have a direction and an order, but they're set the same way every time, so I doubt they cause what you're seeing. Here's what I found in the IGES writer and the fit code, and what I'd suspect instead. I haven't changed anything.
+>
+> **Direction and order**
+> - Each surface's normal points the way the selected scan faces, which is outward when the scan's triangles are wound outward. The mirror of a pair also points outward on its own side.
+> - The surface's parameter directions come from the world axis that lies flattest in its base plane, or from the sketch or symmetry plane. The mirror has u reversed, so the two of a pair run opposite ways along u.
+> - The same selection and settings always give the same direction and order. The normal could only come out wrong if the selection faced mostly inward, for example a region inside a cavity.
+>
+> **What's more likely**
+> 1. **The trim edge.** With Projection, Selection or Use sketch, the outline is written as one closed curve: a degree-1 B-spline with hundreds of sharp corners, and Alibre is told to prefer its parameter-space version. Alibre may break that into many edges, or rebuild them slightly differently each time. If the intersection curve meets the trim edge at or near one of those corners, the pieces after splitting could come out differently. Rectangle writes an untrimmed surface with four clean edges, so it avoids this.
+> 2. **Surfaces that overhang.** Each surface is a height field that runs a little past the selection (a 2% margin plus any offset) and is filled smoothly into corners. Two surfaces can therefore cross at a shallow angle, nearly tangent, or cross more than once near their edges. Shallow crossings give unstable intersections and slivers, so Alibre's split can come out differently each time it rebuilds.
+> 3. **How Alibre remembers the piece to remove.** I don't know whether it stores a point on the face or a piece number after splitting. If it's a number, any change in how the split comes out would remove a different piece. That fits a feature whose removed piece changes when you edit it again.
+>
+> **To narrow it down**
+> - Do the failures happen with Rectangle surfaces as well as with trimmed ones (Projection, Selection or Use sketch)?
+> - Do the failing pairs meet at a shallow angle, or close to one surface's trim edge?
+>
+> If trimmed edges turn out to be the cause, I could write the trim as a smooth cubic curve, or split it into a few edges at its real corners. If shallow crossings are the cause, the fix is more about where the surfaces are made to overlap. Another option is to do the intersection and trimming in the add-on before inserting the surfaces.
+>
+> If you can tell me which perimeter the failing surfaces used, or send a part where it happens, I'll look at that case.
+
+### 🧑 Frank · 20:14
+
+> I added the sketch perimeter so the surfaces would be the same size.  I use that on all surfaces so they don't partially intersect.  The should intersect properly.  That doesn't seem to be the problem - it is remembering which section is being removed.  I don't think it is a shallow intersection - these are more than 20 degrees.
+>
+> After playing a bit more, it seems I can only remove what is defined as face<1>, so maybe an alibre bug
+
+### 🤖 Claude
+
+> That fits an Alibre bug. If its trim feature saves the piece to remove as a face number but only uses face<1> correctly, you'd see exactly this: whichever piece ends up as face<1> after the split is the one that goes, and editing the trim shows that piece as the one removed. The same sketch perimeter on every surface gives a clean, single crossing at over 20 degrees, so the geometry shouldn't be the problem.
+>
+> What our files may control is which piece becomes face<1>. Each inserted surface is a single face, with its trim loop starting at a fixed point. Alibre probably numbers the pieces by something it finds first, such as the piece holding the surface's parameter origin (one corner of the surface) or the start of the trim loop. That's a guess, but it can be tested.
+>
+> **Workarounds in Alibre:**
+> 1. Swap which surface is the tool and which is being trimmed, so the piece you want gone is face<1> on the other surface.
+> 2. Change the sketch perimeter's start point or direction, then reinsert. If the face<1> piece moves, our files decide it.
+> 3. Report it to Alibre, with a small part showing face<2> can't be removed.
+>
+> **What I could add** if test 2 shows the file decides it: a way to pick where the parameter origin or trim loop starts, so face<1> is the piece you want to remove. A one-surface cut would likely still only work on one side, so it's worth the effort only if the face numbering follows our files.
+
+### 🧑 Frank · 20:47
+
+> Alibre can load a surface if it is in 3dm, sat or iges format.  Can we add an export surface button on the surface screen?  That way I can import the surface and let alibre create them.  That will help troubleshoot.
+
+### 🤖 Claude
+
+> Plan:
+>
+> # Surface: Export Surface button (ScanToAlibre)
+>
+> ## Context
+> Alibre's Trim seems to remove only face<1>, which may be an Alibre bug. To troubleshoot it, Frank wants to save the fitted surface to a file and import it himself, so Alibre creates the surface through its own import. Alibre reads 3dm, SAT and IGES. We already write IGES, so export writes IGES: the same bytes that Create Surface inserts. There's no 3dm or SAT writer, and none is planned here.
+>
+> ## Change
+> - **Dialog** (`addon\ScanToAlibre.rc`, `IDD_SURFACE`):
+>   - Add `PUSHBUTTON "Export Surface...",IDC_SURF_EXPORT,101,405,70,14`, between Create (27) and Close (193).
+>   - In `addon\resource.h`, define `IDC_SURF_EXPORT` as 13161 and set the `_APS_NEXT` values to 13162.
+> - **Shared writer** (`addon\SurfaceDialog.cpp`): split `InsertSurface`'s IGES writing into `WriteSurfaceFile(path, surface, outlineUV, outline, problem)`, which does the following:
+>   - builds the header from the file name;
+>   - writes a trimmed surface (`WriteIgesTrimmedSurface`) or an untrimmed one (`WriteIgesSurface`);
+>   - writes with `WriteFileAtomically`;
+>   - logs `[surface] wrote ...`.
+>
+>   `InsertSurface` calls it with the log folder path, as it does now.
+> - **`CSurfaceDlg::OnExport`**:
+>   - Enabled and greyed with Create, in `UpdateFromScan`. For a pair, its label is "Export Surfaces...".
+>   - Opens a `CFileDialog(FALSE, L"igs", ...)` for IGES files (`*.igs;*.iges`), with `OFN_OVERWRITEPROMPT`.
+>     - The suggested name is `scan-surface-<n+1>.igs`.
+>     - The dialog starts in the folder last exported to, kept in a static for this session.
+>   - Writes the surface. For a mirrored pair, it also writes `<name>-mirror.igs` beside it. If that file already exists, it asks before replacing it.
+>   - The status names the files, says "Import them in Alibre with Insert ▸ Surface from file", and says whether they're trimmed.
+>   - It doesn't touch `surface.surfaces`; Create's numbering stays as it is.
+> - **Docs**: the help page's `#surface` section (the Export Surface button, IGES, a pair writes two files), `docs\SPEC.md` Surface, and the dialog lines in `CLAUDE.md`.
+> - Source files stay CRLF.
+>
+> ## Verification
+> 1. Build Release (`ScanToAlibre.sln`) and run `ScanCoreTests.exe`. The core is unchanged, so it should still give 114 passing.
+> 2. Close Alibre and install with `deploy\install.ps1`.
+> 3. Frank's tests in Alibre:
+>    1. Export a single surface, then import it in Alibre. Check that it matches what Create Surface gives.
+>    2. Export a mirrored pair, and check that both files are written.
+>    3. Export over an existing file, and check that you're asked before it's replaced.
+>    4. Try Trim on imported surfaces, and see whether it still removes only face<1>.
+>    5. Read the help.
+
+*(Frank approved the plan.)*
+
+### 🤖 Claude
+
+> Now the edits, via a Python script that preserves CRLF.
+
+> The code and docs are updated; now building and installing.
+
+> I added an **Export Surface...** button to the Surface dialog, but it isn't installed yet: the administrator prompt for the install was cancelled. The Release build is clean and all 114 core tests pass. Nothing is committed.
+>
+> The button sits between Create Surface and Close. It saves the same IGES file that Create Surface inserts, so what you import is exactly what Create gives Alibre. The surface is trimmed to the perimeter unless the perimeter is a rectangle. For a mirrored pair the button reads **Export Surfaces...** and also writes `<name>-mirror.igs` in the same folder, asking before it replaces an existing one. The save dialog remembers the last folder until Alibre is closed.
+>
+> It only writes IGES, because that's the only one of Alibre's formats I already have a writer for. I didn't add 3dm or SAT.
+>
+> The help page, the spec and `CLAUDE.md` are updated. To install, close Alibre and run:
+> ```powershell
+> powershell -ExecutionPolicy Bypass -File deploy\install.ps1
+> ```
+>
+> Once it's installed, to test in Alibre:
+> 1. Export a single surface and import it into Alibre. It should match what Create Surface gives.
+> 2. Export a mirrored pair: both files should be written.
+> 3. Export again over the same name: you should be asked before each file is replaced.
+> 4. Try Trim on the imported surfaces and see whether it still only removes face<1>.
+> 5. Read the new Export Surface entry in the help.
+
+### 🧑 Frank · 20:54
+
+> Install it
+
+### 🤖 Claude
+
+> The Export Surface button is installed, and the installed add-on and help page match the build. Start Alibre to load it. I haven't tried it in Alibre, and nothing is committed.
+>
+> To test:
+> 1. Export a single surface and import it into Alibre. It should match what Create Surface gives.
+> 2. Export a mirrored pair: you should get two files, one with `-mirror` in its name.
+> 3. Export again over the same name: you should be asked before each file is replaced.
+> 4. Try Trim on the imported surfaces to see whether it still only removes face<1>.
+> 5. Read the new Export Surface entry in the help.
+
+### 🧑 Frank · 21:01
+
+> That still has a problem, so it looks like this is an alibre problem.
+
+### 🤖 Claude
+
+> I agree it's Alibre. The surfaces fail the same way when you import the exported file yourself, so the add-on's way of inserting them isn't the cause.
+>
+> **Things to try in Alibre:**
+> - **Choose the trim so the piece to remove is face<1>.** Trim each surface with the other as the tool, or swap which one is the target.
+> - **Rule out our surfaces altogether.** Make two plain Alibre surfaces that cross, such as two extruded surfaces, and trim them. If that also only removes face<1>, the problem has nothing to do with scan surfaces.
+> - **Report it to Alibre.** Send them the two exported `.igs` files and the steps: Trim, pick face<2>, face<1> is removed, and editing the trim shows face<1>. That gives them a small case they can reproduce.
+>
+> **What the add-on could do instead:** take a second surface, or a plane, as a cutter, and keep only the side you pick before writing the IGES. Each surface would then go into Alibre already cut at the intersection, and Alibre's Trim wouldn't be needed. That's a real piece of work, so I'd plan it before building it.
+
+### 🧑 Frank · 21:01
+
+> commit and push
+
+> <local-command-stdout>Compacted </local-command-stdout>

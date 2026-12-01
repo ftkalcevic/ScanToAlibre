@@ -30,6 +30,7 @@ protected:
     afx_msg void OnSelectChanged();
     afx_msg void OnOptionsChanged();
     afx_msg void OnCreate();
+    afx_msg void OnExport();
     afx_msg void OnDetect();
     afx_msg void OnSketchDropDown();
     afx_msg void OnSketchChosen();

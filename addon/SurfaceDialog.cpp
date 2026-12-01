@@ -125,6 +125,7 @@ BEGIN_MESSAGE_MAP(CSurfaceDlg, CStepDialog)
     ON_EN_CHANGE(IDC_SURF_TOLERANCE, &CSurfaceDlg::OnOptionsChanged)
     ON_EN_CHANGE(IDC_SURF_SMOOTHING, &CSurfaceDlg::OnOptionsChanged)
     ON_BN_CLICKED(IDC_SURF_CREATE, &CSurfaceDlg::OnCreate)
+    ON_BN_CLICKED(IDC_SURF_EXPORT, &CSurfaceDlg::OnExport)
 END_MESSAGE_MAP()
 
 CSurfaceDlg::CSurfaceDlg(const std::wstring& sessionId)
@@ -253,6 +254,8 @@ void CSurfaceDlg::UpdateFromScan()
     SetDlgItemText(IDC_SURF_MIRROR_PLANE, mirror);
     SetDlgItemText(IDC_SURF_CREATE, pair ? L"Create Surfaces" : L"Create Surface");
     GetDlgItem(IDC_SURF_CREATE)->EnableWindow(canCreate);
+    SetDlgItemText(IDC_SURF_EXPORT, pair ? L"Export Surfaces..." : L"Export Surface...");
+    GetDlgItem(IDC_SURF_EXPORT)->EnableWindow(canCreate);
     GetDlgItem(IDC_SURF_MIRROR_ALIBRE)->EnableWindow(pScan != nullptr);
     GetDlgItem(IDC_SURF_MIRROR_SCAN)->EnableWindow(pScan != nullptr);
     ShowClickMode();     // a plane picked in the view releases its button
@@ -568,6 +571,31 @@ void CSurfaceDlg::OnOptionsChanged()
 
 namespace
 {
+    // Writes one surface as IGES to path, trimmed when it has an outline.
+    // False with why in problem.
+    bool WriteSurfaceFile(const std::wstring& path, const scancore::BSplineSurface& surface,
+                          const std::vector<std::array<double, 2>>& outlineUV,
+                          const std::vector<scancore::Point3>& outline, CString& problem)
+    {
+        const bool trimmed = !outline.empty();
+        scancore::IgesHeader header;
+        for (wchar_t c : std::filesystem::path(path).filename().wstring())
+            header.fileName += (c < 128) ? static_cast<char>(c) : '_';      // plain ASCII
+        header.timestamp = Timestamp();
+        std::string message;
+        const std::string bytes = trimmed ? scancore::WriteIgesTrimmedSurface(surface, outlineUV, outline, header)
+                                          : scancore::WriteIgesSurface(surface, header);
+        if (!scancore::WriteFileAtomically(path, bytes, message))
+        {
+            Log(L"[surface] %s", Widen(message).c_str());
+            problem = Widen(message).c_str();
+            return false;
+        }
+        Log(L"[surface] wrote %s (%s, %d x %d control points, %zu outline points)", path.c_str(),
+            trimmed ? L"trimmed" : L"untrimmed", surface.countU, surface.countV, outline.size());
+        return true;
+    }
+
     // Writes one surface (trimmed when it has an outline) as IGES beside the
     // log, and inserts it into the part. Returns the new design surface's name,
     // or an empty string with why in problem.
@@ -577,21 +605,8 @@ namespace
     {
         const bool trimmed = !outline.empty();
         const std::wstring path = LogFolderPath() + fileName;
-        scancore::IgesHeader header;
-        for (wchar_t c : fileName)
-            header.fileName += static_cast<char>(c);      // plain ASCII
-        header.timestamp = Timestamp();
-        std::string message;
-        const std::string bytes = trimmed ? scancore::WriteIgesTrimmedSurface(surface, outlineUV, outline, header)
-                                          : scancore::WriteIgesSurface(surface, header);
-        if (!scancore::WriteFileAtomically(path, bytes, message))
-        {
-            Log(L"[surface] %s", Widen(message).c_str());
-            problem = Widen(message).c_str();
+        if (!WriteSurfaceFile(path, surface, outlineUV, outline, problem))
             return CString();
-        }
-        Log(L"[surface] wrote %s (%s, %d x %d control points, %zu outline points)", path.c_str(),
-            trimmed ? L"trimmed" : L"untrimmed", surface.countU, surface.countV, outline.size());
 
         const CString hint = trimmed ? L" Try Use scan bounding rectangle: trimmed surfaces aren't proven yet." : L"";
         const auto start = std::chrono::steady_clock::now();
@@ -695,6 +710,65 @@ void CSurfaceDlg::OnCreate()
     }
     SetStatus(status);
     RefreshScanViews();
+}
+
+void CSurfaceDlg::OnExport()
+{
+    AFX_MANAGE_STATE(AfxGetStaticModuleState());
+    ScanDocument* pScan = FindScan(m_sessionId);
+    if (pScan == nullptr || !pScan->surface.result.ok)
+        return;
+    const scancore::SurfaceFitResult& r = pScan->surface.result;
+    const bool trimmed = !r.outline.empty();
+
+    static std::wstring lastFolder;     // where the last export went, for this run of Alibre
+    wchar_t suggested[64];
+    swprintf_s(suggested, L"scan-surface-%d.igs", pScan->surface.surfaces + 1);
+    CFileDialog dialog(FALSE, L"igs", suggested, OFN_OVERWRITEPROMPT | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST,
+                       L"IGES files (*.igs;*.iges)|*.igs;*.iges|All files (*.*)|*.*||", this);
+    dialog.m_ofn.lpstrTitle = r.mirrored ? L"Export Surfaces" : L"Export Surface";
+    if (!lastFolder.empty())
+        dialog.m_ofn.lpstrInitialDir = lastFolder.c_str();
+    if (dialog.DoModal() != IDOK)
+        return;
+    const std::filesystem::path path = static_cast<LPCWSTR>(dialog.GetPathName());
+    lastFolder = path.parent_path().wstring();
+
+    // The mirror image goes beside it as <name>-mirror, with the same extension.
+    std::filesystem::path mirrorPath = path;
+    if (r.mirrored)
+    {
+        mirrorPath.replace_filename(path.stem().wstring() + L"-mirror" + path.extension().wstring());
+        std::error_code error;
+        if (std::filesystem::exists(mirrorPath, error))
+        {
+            CString question;
+            question.Format(L"%s already exists.\nDo you want to replace it?", mirrorPath.filename().c_str());
+            if (MessageBox(question, L"Export Surfaces", MB_YESNO | MB_ICONWARNING) != IDYES)
+                return;
+        }
+    }
+
+    CWaitCursor wait;
+    CString problem, status;
+    if (!WriteSurfaceFile(path.wstring(), r.surface, r.outlineUV, r.outline, problem) ||
+        (r.mirrored && !WriteSurfaceFile(mirrorPath.wstring(), r.mirrorSurface, r.mirrorOutlineUV, r.mirrorOutline,
+                                         problem)))
+    {
+        status = problem;
+        MessageBeep(MB_ICONWARNING);
+    }
+    else if (r.mirrored)
+    {
+        status.Format(L"Wrote %s and %s (IGES%s). Import them into Alibre to compare.",
+                      path.filename().c_str(), mirrorPath.filename().c_str(), trimmed ? L", trimmed" : L"");
+    }
+    else
+    {
+        status.Format(L"Wrote %s (IGES%s). Import it into Alibre to compare.",
+                      path.filename().c_str(), trimmed ? L", trimmed" : L"");
+    }
+    SetStatus(status);
 }
 
 void CSurfaceDlg::OnDetect()
